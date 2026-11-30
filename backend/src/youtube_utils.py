@@ -18,7 +18,12 @@ from urllib.parse import parse_qs, urlparse
 import requests
 import yt_dlp
 
-from .youtube_ingestion_options import direct_options, private_cookie_options, throughput_hook
+from .youtube_ingestion_options import (
+    classify_download_error,
+    direct_options,
+    private_cookie_options,
+    throughput_hook,
+)
 
 from .apify_youtube_downloader import ApifyDownloadError, download_video_via_apify
 from .config import get_config
@@ -341,11 +346,11 @@ def _fetch_video_info_with_ytdlp(
         )
     else:
         ydl_opts = _build_info_options(task_id)
-        if deadline is not None:
-            ydl_opts["_youtube_deadline"] = deadline
-            info = extract_video_info(url, ydl_opts)
-        else:
-            with private_cookie_options(ydl_opts) as options:
+        with private_cookie_options(ydl_opts) as options:
+            if deadline is not None:
+                options["_youtube_deadline"] = deadline
+                info = extract_video_info(url, options)
+            else:
                 with yt_dlp.YoutubeDL(options) as ydl:
                     info = ydl.extract_info(url, download=False)
 
@@ -700,7 +705,8 @@ def _download_youtube_video_with_ytdlp(
             if is_geo_restricted_error(e):
                 raise YouTubeGeoRestrictedError() from e
             last_error = str(e)
-            logger.warning("Download attempt %s failed: %s", attempt + 1, public_download_error(e))
+            logger.warning("Download attempt %s failed (%s): %s", attempt + 1,
+                           classify_download_error(e), public_download_error(e))
             if attempt < max_retries - 1:
                 wait_time = 2**attempt
                 logger.info(f"Retrying in {wait_time} seconds...")

@@ -13,7 +13,31 @@ def direct_options():
     options = {}
     if os.getenv("YOUTUBE_PREFERRED_CODEC", "").lower() == "h264":
         options["format_sort"] = ["vcodec:h264", "res", "fps"]
+    # The plugin's HTTP service is an opt-in deployment setting.
+    pot_url = os.getenv("YOUTUBE_POT_PROVIDER_URL", "").strip()
+    if pot_url:
+        options["extractor_args"] = {"youtubepot-bgutilhttp": {"base_url": [pot_url]}}
+    # Applies only to segmented downloads, not single progressive HTTP streams.
+    raw = os.getenv("YOUTUBE_DOWNLOAD_CONCURRENCY", "").strip()
+    if raw:
+        try:
+            options["concurrent_fragment_downloads"] = max(1, min(4, int(raw)))
+        except ValueError:
+            raise ValueError("Invalid YOUTUBE_DOWNLOAD_CONCURRENCY") from None
     return options
+
+
+def classify_download_error(error):
+    message = str(error).lower()
+    if "sign in" in message or "confirm you" in message or "cookie" in message:
+        return "authentication"
+    if "requested format" in message or "only images" in message:
+        return "format_unavailable"
+    if "403" in message or "forbidden" in message:
+        return "forbidden"
+    if any(value in message for value in ("timeout", "timed out", "connection reset", "network")):
+        return "network"
+    return "unknown"
 
 
 @contextmanager
