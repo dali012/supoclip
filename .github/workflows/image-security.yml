@@ -29,13 +29,17 @@ jobs:
           - service: mcp
             context: ./mcp
             options: ""
+          - service: postgres
+            context: .
+            options: ""
+            dockerfile: deploy/coolify/postgres.Dockerfile
     steps:
       - uses: actions/checkout@v4
       - name: Build the deployable image with refreshed base layers
         run: >-
           docker build --pull ${{ matrix.options }}
           --tag supoclip-security:${{ matrix.service }}
-          --file ${{ matrix.service }}/Dockerfile ${{ matrix.context }}
+          --file ${{ matrix.dockerfile || format('{0}/Dockerfile', matrix.service) }} ${{ matrix.context }}
       - name: Self-test the dynamic-edits renderer offline (ffmpeg 7.1 + baked deno cache)
         if: matrix.service == 'backend'
         run: >-
