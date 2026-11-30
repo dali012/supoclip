@@ -18,6 +18,8 @@ from urllib.parse import parse_qs, urlparse
 import requests
 import yt_dlp
 
+from .youtube_ingestion_options import direct_options, private_cookie_options, throughput_hook
+
 from .apify_youtube_downloader import ApifyDownloadError, download_video_via_apify
 from .config import get_config
 from .download_progress import DownloadRecovery, report_download_recovery
@@ -80,7 +82,8 @@ class YouTubeDownloader:
             "writesubtitles": False,
             "writeautomaticsub": False,
             "noplaylist": True,
-            "overwrites": True,
+            "overwrites": False,
+            "continuedl": True,
             # Optimized for speed and reliability
             "socket_timeout": 30,
             "retries": 5,  # Increased retries
@@ -102,11 +105,13 @@ class YouTubeDownloader:
             "extract_flat": False,
             "writeinfojson": False,
             # Additional bypass options
-            "nocheckcertificate": True,
+            "nocheckcertificate": False,
             "prefer_insecure": False,
             "age_limit": None,
         }
 
+        opts.update(direct_options())
+        opts['progress_hooks'] = [throughput_hook(logger)]
         return opts
 
 
@@ -126,7 +131,7 @@ def _build_info_options(task_id: Optional[str] = None) -> Dict[str, Any]:
             "Accept-Language": "en-US,en;q=0.9",
             "Connection": "keep-alive",
         },
-        "nocheckcertificate": True,
+        "nocheckcertificate": False,
     }
     if proxy_configured():
         # Metadata must leave through the same proxy as the media, or YouTube
@@ -135,6 +140,8 @@ def _build_info_options(task_id: Optional[str] = None) -> Dict[str, Any]:
         ydl_opts.update(base_proxy_params(task_id))
         ydl_opts["skip_download"] = True
         ydl_opts["quiet"] = True
+    else:
+        ydl_opts.update(direct_options())
     return ydl_opts
 
 
@@ -338,8 +345,9 @@ def _fetch_video_info_with_ytdlp(
             ydl_opts["_youtube_deadline"] = deadline
             info = extract_video_info(url, ydl_opts)
         else:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=False)
+            with private_cookie_options(ydl_opts) as options:
+                with yt_dlp.YoutubeDL(options) as ydl:
+                    info = ydl.extract_info(url, download=False)
 
     return {
         "id": info.get("id"),
@@ -652,8 +660,9 @@ def _download_youtube_video_with_ytdlp(
                 video_id, int(quality) if quality else None
             )
 
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([url])
+            with private_cookie_options(ydl_opts) as options:
+                with yt_dlp.YoutubeDL(options) as ydl:
+                    ydl.download([url])
 
             logger.info(f"Searching for downloaded file: {video_id}.*")
             downloaded_files = [
@@ -691,7 +700,7 @@ def _download_youtube_video_with_ytdlp(
             if is_geo_restricted_error(e):
                 raise YouTubeGeoRestrictedError() from e
             last_error = str(e)
-            logger.warning("Download attempt %s failed: %s", attempt + 1, e)
+            logger.warning("Download attempt %s failed: %s", attempt + 1, public_download_error(e))
             if attempt < max_retries - 1:
                 wait_time = 2**attempt
                 logger.info(f"Retrying in {wait_time} seconds...")
@@ -706,7 +715,7 @@ def _download_youtube_video_with_ytdlp(
             logger.error(
                 "Unexpected error during download attempt %s: %s",
                 attempt + 1,
-                e,
+                public_download_error(e),
             )
             if attempt < max_retries - 1:
                 wait_time = 2**attempt
@@ -716,7 +725,7 @@ def _download_youtube_video_with_ytdlp(
                 logger.error("All download attempts failed")
 
     if last_error:
-        logger.error("All download attempts failed for %s: %s", url, last_error)
+        logger.error("All download attempts failed for video %s: %s", video_id, public_download_error(last_error))
         raise YouTubeDownloadError(public_download_error(last_error))
 
     return None
