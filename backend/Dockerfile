@@ -42,7 +42,11 @@ RUN uv venv .venv && \
       uv sync --frozen --extra cuda; \
     fi
 
-# yt-dlp and its PO-token plugin are installed from uv.lock above.
+# Keep the base environment frozen; apply a targeted downloader compatibility update.
+# TODO: regenerate uv.lock with this version before removing the overlay.
+ARG YTDLP_VERSION=2026.11.23
+RUN uv pip install --python /app/.venv/bin/python --upgrade "yt-dlp[default]==${YTDLP_VERSION}" \
+    && test "$(/app/.venv/bin/yt-dlp --version)" = "${YTDLP_VERSION}"
 
 # The small speech model that listens to the audio around each cut and corrects word times the transcript has
 # wrong there (src/media/edge_listen.py). CLIP_EDGE_LISTEN=auto uses it only when the file is already on disk,

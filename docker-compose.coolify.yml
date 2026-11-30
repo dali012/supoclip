@@ -113,6 +113,7 @@ services:
     volumes:
       - uploads:/app/uploads
       - clips:/app/clips
+      - ${YOUTUBE_SECRETS_DIR:-/opt/supoclip/secrets}:/run/supoclip-secrets:ro
       - whisper_cache:/root/.cache/whisper
     environment:
       - PYTHONPATH=/app
@@ -178,6 +179,9 @@ services:
       - APIFY_RUN_TIMEOUT_SECONDS=${APIFY_RUN_TIMEOUT_SECONDS:-3600}
       - YOUTUBE_DATA_API_KEY=${YOUTUBE_DATA_API_KEY:-}
       - YOUTUBE_METADATA_PROVIDER=${YOUTUBE_METADATA_PROVIDER:-yt_dlp}
+      - YOUTUBE_COOKIES_FILE=${YOUTUBE_COOKIES_FILE:-}
+      - YOUTUBE_PREFERRED_CODEC=${YOUTUBE_PREFERRED_CODEC:-}
+      - YOUTUBE_DOWNLOAD_CONCURRENCY=${YOUTUBE_DOWNLOAD_CONCURRENCY:-1}
       - YOUTUBE_PREFLIGHT_TIMEOUT_SECONDS=${YOUTUBE_PREFLIGHT_TIMEOUT_SECONDS:-30}
       - YOUTUBE_DOWNLOAD_PROVIDER=${YOUTUBE_DOWNLOAD_PROVIDER:-yt_dlp}
       - YOUTUBE_PROXY_URL=${YOUTUBE_PROXY_URL:-}
@@ -326,6 +330,7 @@ services:
     volumes:
       - uploads:/app/uploads
       - clips:/app/clips
+      - ${YOUTUBE_SECRETS_DIR:-/opt/supoclip/secrets}:/run/supoclip-secrets:ro
       - whisper_cache:/root/.cache/whisper
     environment: &worker-environment
       - PYTHONPATH=/app
@@ -386,6 +391,9 @@ services:
       - APIFY_RUN_TIMEOUT_SECONDS=${APIFY_RUN_TIMEOUT_SECONDS:-3600}
       - YOUTUBE_DATA_API_KEY=${YOUTUBE_DATA_API_KEY:-}
       - YOUTUBE_METADATA_PROVIDER=${YOUTUBE_METADATA_PROVIDER:-yt_dlp}
+      - YOUTUBE_COOKIES_FILE=${YOUTUBE_COOKIES_FILE:-}
+      - YOUTUBE_PREFERRED_CODEC=${YOUTUBE_PREFERRED_CODEC:-}
+      - YOUTUBE_DOWNLOAD_CONCURRENCY=${YOUTUBE_DOWNLOAD_CONCURRENCY:-1}
       - YOUTUBE_PREFLIGHT_TIMEOUT_SECONDS=${YOUTUBE_PREFLIGHT_TIMEOUT_SECONDS:-30}
       - YOUTUBE_DOWNLOAD_PROVIDER=${YOUTUBE_DOWNLOAD_PROVIDER:-yt_dlp}
       - YOUTUBE_PROXY_URL=${YOUTUBE_PROXY_URL:-}
@@ -554,6 +562,15 @@ services:
       start_period: 60s
 
 
+
+  # Existing upstream helper, kept private to the Compose network.
+  # Use YOUTUBE_POT_PROVIDER_URL to opt in to provider requests.
+  bgutil:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
+    init: true
+    expose:
+      - "4416"
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
