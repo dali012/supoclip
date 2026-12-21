@@ -207,11 +207,6 @@ services:
         - POSTHOG_PROJECT_ID=${POSTHOG_PROJECT_ID:-}
         - POSTHOG_RELEASE_VERSION=${POSTHOG_RELEASE_VERSION:-}
     container_name: supoclip-frontend
-    volumes:
-      - ./frontend/src:/app/src
-      - ./frontend/public:/app/public
-      - ./frontend/prisma:/app/prisma
-      - ./CHANGELOG.md:/app/CHANGELOG.md:ro
     environment:
       - NODE_ENV=${NODE_ENV:-development}
       - NEXT_TELEMETRY_DISABLED=1
@@ -321,14 +316,8 @@ services:
     platform: "${BACKEND_PLATFORM:-linux/amd64}"
     command: [".venv/bin/uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
     volumes:
-      - ./backend/src:/app/src
-      - ./frontend/src/lib/fx/core:/frontend/src/lib/fx/core:ro
       - uploads:/app/uploads
       - clips:/app/clips
-      - ./backend/fonts:/app/fonts
-      - ./backend/transitions:/app/transitions
-      # Drop-in SFX and music beds (FX_LIBRARY_DIR); every render machine mounts the same library.
-      - ./backend/fx_library:/app/fx_library
     environment:
       <<: *backend-environment
       SUPOCLIP_SERVICE: "backend"
@@ -404,14 +393,8 @@ services:
     # scheduled jobs running without a separate service.
     command: [".venv/bin/python", "-m", "src.workers.run_workers"]
     volumes:
-      - ./backend/src:/app/src
-      - ./frontend/src/lib/fx/core:/frontend/src/lib/fx/core:ro
       - uploads:/app/uploads
       - clips:/app/clips
-      - ./backend/fonts:/app/fonts
-      - ./backend/transitions:/app/transitions
-      # Drop-in SFX and music beds (FX_LIBRARY_DIR); every render machine mounts the same library.
-      - ./backend/fx_library:/app/fx_library
     environment: &worker-environment
       <<: *backend-environment
       SUPOCLIP_SERVICE: "worker"
@@ -459,14 +442,8 @@ services:
     platform: "${BACKEND_PLATFORM:-linux/amd64}"
     command: [".venv/bin/arq", "src.workers.cron_worker.CronWorkerSettings"]
     volumes:
-      - ./backend/src:/app/src
-      - ./frontend/src/lib/fx/core:/frontend/src/lib/fx/core:ro
       - uploads:/app/uploads
       - clips:/app/clips
-      - ./backend/fonts:/app/fonts
-      - ./backend/transitions:/app/transitions
-      # Drop-in SFX and music beds (FX_LIBRARY_DIR); every render machine mounts the same library.
-      - ./backend/fx_library:/app/fx_library
     environment: *worker-environment
     restart: unless-stopped
     depends_on:
@@ -490,8 +467,6 @@ services:
     platform: "${BACKEND_PLATFORM:-linux/amd64}"
     command: [".venv/bin/arq", "src.workers.ai_worker.AIWorkerSettings"]
     volumes:
-      - ./backend/src:/app/src
-      - ./frontend/src/lib/fx/core:/frontend/src/lib/fx/core:ro
       - uploads:/app/uploads
     environment: *worker-environment
     restart: unless-stopped
@@ -564,7 +539,8 @@ services:
 
   # PostgreSQL database for storing video metadata, user data, etc.
   postgres:
-    image: postgres:15-alpine
+    context: .
+    dockerfile: Dockerfile.postgres
     container_name: supoclip-postgres
     environment:
       POSTGRES_DB: supoclip
@@ -572,13 +548,13 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U supoclip -d supoclip"]
       interval: 30s
       timeout: 10s
-      retries: 3
+      retries: 5
+      start_period: 60s
 
 volumes:
   uploads:
