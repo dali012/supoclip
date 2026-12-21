@@ -539,13 +539,14 @@ services:
 
   # PostgreSQL database for storing video metadata, user data, etc.
   postgres:
-    context: .
-    dockerfile: Dockerfile.postgres
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
     container_name: supoclip-postgres
     environment:
       POSTGRES_DB: supoclip
       POSTGRES_USER: supoclip
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
@@ -555,6 +556,7 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
+
 
 volumes:
   uploads:
