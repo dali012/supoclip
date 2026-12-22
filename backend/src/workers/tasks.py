@@ -3,10 +3,13 @@ Worker tasks - background jobs processed by arq workers.
 """
 
 import logging
+import os
 from typing import Dict, Any, Optional
 import json
 from arq import Retry
 from arq.worker import func
+from .. import render_offload
+from ..render_offload import offloadable
 from ..repositories.task_run_guard import TaskRunBusy
 from ..youtube_proxy_trial import run_trial_job
 
@@ -51,15 +54,12 @@ async def process_video_task(
     """
     from ..database import AsyncSessionLocal
     from ..runtime_settings import load_runtime_settings_cache
-    from ..services.task_service import TaskService
     from ..workers.progress import ProgressTracker
 
     set_trace_id(f"task-{task_id}")
     set_user_id(user_id)
     logger.info(f"Worker processing task {task_id}")
 
-    from ..font_registry import fetch_user_font
-    from ..utils.async_helpers import run_in_thread
     from .video_admission import (
         UPLOAD_LOST_MESSAGE,
         UPLOAD_WAIT_MESSAGE,
@@ -120,14 +120,81 @@ async def process_video_task(
 
         # Admission only read. Close that transaction before the render writes.
         await db.commit()
-        task_service = TaskService(db)
-        if font_family:
-            try:
-                # A font the user uploaded lives on the API's disk and in object storage.
-                await run_in_thread(fetch_user_font, font_family, user_id)
-            except Exception:
-                logger.warning("Could not fetch font for task %s; captions use the default", task_id, exc_info=True)
 
+    try:
+        # Here, or on Modal with RENDER_BACKEND=modal (render_offload.py). Either
+        # way the account's render slot is held on this worker until it returns.
+        return await render_offload.run_job(
+            "render_video_task",
+            render_video_task,
+            ctx,
+            task_id=task_id,
+            url=url,
+            source_type=source_type,
+            user_id=user_id,
+            font_family=font_family,
+            font_size=font_size,
+            font_color=font_color,
+            caption_template=caption_template,
+            processing_mode=processing_mode,
+            output_format=output_format,
+            add_subtitles=add_subtitles,
+            cleanup_settings=cleanup_settings,
+            clip_length=clip_length,
+        )
+    finally:
+        # The slot is held only while the render actually runs.
+        await release_video_slot(ctx["redis"], user_id, task_id, team_id=task_team_id)
+        # Hand it to the workspace's next task now instead of after its deferral.
+        try:
+            async with AsyncSessionLocal() as wake_db:
+                await wake_next_video_jobs(
+                    wake_db, ctx["redis"], user_id, team_id=task_team_id
+                )
+        except Exception:
+            logger.exception("Could not wake the next video task after task %s", task_id)
+
+
+async def render_video_task(
+    ctx: Dict[str, Any],
+    task_id: str,
+    url: str,
+    source_type: str,
+    user_id: str,
+    font_family: Optional[str] = None,
+    font_size: Optional[int] = None,
+    font_color: Optional[str] = None,
+    caption_template: str = "default",
+    processing_mode: str = "fast",
+    output_format: str = "vertical",
+    add_subtitles: bool = True,
+    cleanup_settings: Dict[str, Any] | None = None,
+    clip_length: str = "auto",
+) -> Dict[str, Any]:
+    """The render of an admitted video task: download, transcribe, analyse, cut.
+
+    Runs in the video worker, or in a Modal container (``src/remote_jobs.py``)
+    with the ARQ job's id and try number. Only needs PostgreSQL, Redis and the bucket.
+    """
+    from ..database import AsyncSessionLocal
+    from ..font_registry import fetch_user_font
+    from ..services.task_service import TaskService
+    from ..utils.async_helpers import run_in_thread
+    from ..workers.progress import ProgressTracker
+
+    set_trace_id(f"task-{task_id}")
+    set_user_id(user_id)
+    progress = ProgressTracker(ctx["redis"], task_id)
+
+    if font_family:
+        try:
+            # A font the user uploaded lives on the API's disk and in object storage.
+            await run_in_thread(fetch_user_font, font_family, user_id)
+        except Exception:
+            logger.warning("Could not fetch font for task %s; captions use the default", task_id, exc_info=True)
+
+    async with AsyncSessionLocal() as db:
+        task_service = TaskService(db)
         try:
             # Progress callback
             async def update_progress(
@@ -193,17 +260,6 @@ async def process_video_task(
                 logger.exception("Failed to persist dead-letter payload")
             # Error will be caught by arq and task status will be updated
             raise
-        finally:
-            # The slot is held only while this process is actually rendering.
-            await release_video_slot(ctx["redis"], user_id, task_id, team_id=task_team_id)
-            # Hand it to the workspace's next task now instead of after its deferral.
-            try:
-                async with AsyncSessionLocal() as wake_db:
-                    await wake_next_video_jobs(
-                        wake_db, ctx["redis"], user_id, team_id=task_team_id
-                    )
-            except Exception:
-                logger.exception("Could not wake the next video task after task %s", task_id)
 
 
 async def sweep_stale_tasks(ctx: Dict[str, Any]) -> Dict[str, int]:
@@ -453,21 +509,27 @@ class WorkerSettings:
     config = Config()
 
     # Functions to run
+    # Media jobs run here, or on Modal with RENDER_BACKEND=modal (render_offload.py,
+    # docs/modal-render.md); the wrapper keeps each job's registered name.
     functions = [
         process_video_task,
-        prepare_editor,
-        export_editor,
-        apply_editor_export,
-        combine_editor,
+        offloadable("prepare_editor")(prepare_editor),
+        offloadable("export_editor")(export_editor),
+        offloadable("apply_editor_export")(apply_editor_export),
+        offloadable("combine_editor")(combine_editor),
         # Studio face track and person matte (dynamic edits). Idempotent per media version, so a retry is safe.
-        func(editor_fx_analysis, timeout=ANALYSIS_JOB_TIMEOUT_SECONDS, max_tries=2),
+        func(
+            offloadable("editor_fx_analysis")(editor_fx_analysis),
+            timeout=ANALYSIS_JOB_TIMEOUT_SECONDS,
+            max_tries=2,
+        ),
         # Clip edits that re-render dynamic-edits clips (settings, captions, trim, split, merge; §13.0). One try:
         # a retry would render the edit twice. The job keeps its own max(1800, 120 x clips) budget inside this cap.
-        func(fx_clip_job, timeout=FX_CLIP_JOB_TIMEOUT_SECONDS, max_tries=1),
+        func(offloadable("fx_clip_job")(fx_clip_job), timeout=FX_CLIP_JOB_TIMEOUT_SECONDS, max_tries=1),
         # One try: a lost running export is failed by the heartbeat sweep, and a
         # retry would start a second encode for the same row.
         func(
-            export_clip_preset,
+            offloadable("export_clip_preset")(export_clip_preset),
             timeout=CLIP_EXPORT_JOB_TIMEOUT_SECONDS,
             max_tries=1,
         ),
@@ -487,7 +549,9 @@ class WorkerSettings:
 
     # Worker pool settings. Cron jobs live on CronWorkerSettings so they never
     # take one of these slots or pile up behind a long render.
-    max_jobs = 4  # Process up to 4 jobs simultaneously
+    # Jobs at once. With RENDER_BACKEND=modal a job here only waits on Modal, so
+    # this can be much higher (VIDEO_WORKER_MAX_JOBS); per-account slots still apply.
+    max_jobs = max(1, int(os.getenv("VIDEO_WORKER_MAX_JOBS", "4") or 4))
     cron_jobs = []
 
     on_job_start = on_video_job_begin

@@ -175,6 +175,13 @@ x-backend-environment: &backend-environment
   FX_CHAIN_MODE: "${FX_CHAIN_MODE:-pipe}"
   REACTIONS_PROVIDER: "${REACTIONS_PROVIDER:-off}"
   GIPHY_API_KEY: "${GIPHY_API_KEY:-}"
+  # Heavy processing on Modal (docs/modal-render.md): local | modal. With modal, the
+  # worker and the API only dispatch; downloads, transcription and renders run there.
+  RENDER_BACKEND: "${RENDER_BACKEND:-local}"
+  MODAL_DISPATCH_URL: "${MODAL_DISPATCH_URL:-}"
+  MODAL_DISPATCH_TOKEN: "${MODAL_DISPATCH_TOKEN:-}"
+  MODAL_OFFLOAD_CLIP_EDITS: "${MODAL_OFFLOAD_CLIP_EDITS:-true}"
+  MODAL_POLL_WAIT_SECONDS: "${MODAL_POLL_WAIT_SECONDS:-20}"
 
 services:
   frontend:
@@ -308,7 +315,10 @@ services:
       context: .
       dockerfile: backend/Dockerfile
       args:
+        # With RENDER_BACKEND=modal set BACKEND_CPU_ONLY=true and EDGE_LISTEN_MODEL= (empty):
+        # no CUDA wheels and no speech model in the VPS image, which only dispatches.
         BACKEND_CPU_ONLY: ${BACKEND_CPU_ONLY:-false}
+        EDGE_LISTEN_MODEL: ${EDGE_LISTEN_MODEL-small}
     container_name: supoclip-backend
     # linux/amd64 by default, including on Apple Silicon (emulated). Set
     # BACKEND_PLATFORM=linux/arm64 with BACKEND_CPU_ONLY=true for a native
@@ -412,6 +422,9 @@ services:
       QUEUE_DELAY_ALERT_SECONDS: "${QUEUE_DELAY_ALERT_SECONDS:-600}"
       QUEUE_DELAY_ALERT_INTERVAL_SECONDS: "${QUEUE_DELAY_ALERT_INTERVAL_SECONDS:-900}"
       EMBED_CRON_WORKER: "${EMBED_CRON_WORKER:-1}"
+      # Jobs this worker runs at once. With RENDER_BACKEND=modal each one only waits on
+      # Modal, so 16 or more is fine; per-account render slots still apply.
+      VIDEO_WORKER_MAX_JOBS: "${VIDEO_WORKER_MAX_JOBS:-4}"
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -510,6 +523,26 @@ services:
       - VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true
       - AXIOM_TOKEN=${AXIOM_TOKEN:-}
       - AXIOM_DATASET=${AXIOM_DATASET:-supoclip-prod}
+    restart: unless-stopped
+
+  # TLS gateway for Modal render containers to reach Redis and PostgreSQL
+  # (docs/modal-render.md). Closed (idle) until MODAL_GATEWAY_PSK is set; then
+  # it publishes the two ports below, which only accept clients holding the key.
+  modal-gateway:
+    build:
+      context: ./deploy/modal/gateway
+    container_name: supoclip-modal-gateway
+    init: true
+    environment:
+      MODAL_GATEWAY_PSK: "${MODAL_GATEWAY_PSK:-}"
+    ports:
+      - "${MODAL_GATEWAY_REDIS_PORT:-16379}:16379"
+      - "${MODAL_GATEWAY_POSTGRES_PORT:-15432}:15432"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
   # Redis for caching and job queues (useful for video processing)

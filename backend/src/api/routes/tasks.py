@@ -72,6 +72,7 @@ from ...source_identity import (
     source_key_for_url,
 )
 from ...workers.job_queue import JobQueue
+from ...render_offload import run_clip_edit
 from ..http_cache import json_response_with_etag
 from ..pool_timeout import pool_busy
 from ...workers.progress import ProgressTracker
@@ -2633,7 +2634,8 @@ async def trim_clip(
                 fx_job, task, task_id, "trim",
                 {"clip_id": clip_id, "start_offset": start_offset, "end_offset": end_offset}, [clip_id],
             )
-        updated_clip = await task_service.trim_clip(
+        updated_clip = await run_clip_edit(
+            task_service, "trim_clip",
             task_id, clip_id, start_offset, end_offset
         )
         return {"clip": updated_clip}
@@ -2668,7 +2670,7 @@ async def split_clip(
             return await _queue_fx_clip_edit(
                 fx_job, task, task_id, "split", {"clip_id": clip_id, "split_time": split_time}, [clip_id],
             )
-        result = await task_service.split_clip(task_id, clip_id, split_time)
+        result = await run_clip_edit(task_service, "split_clip", task_id, clip_id, split_time)
         return result
     except FxClipJobQueueError:
         raise _clip_edit_queue_unavailable() from None
@@ -2701,7 +2703,7 @@ async def merge_clips(
             return await _queue_fx_clip_edit(
                 fx_job, task, task_id, "merge", {"clip_ids": list(clip_ids)}, list(clip_ids),
             )
-        result = await task_service.merge_clips(task_id, clip_ids)
+        result = await run_clip_edit(task_service, "merge_clips", task_id, clip_ids)
         return result
     except FxClipJobQueueError:
         raise _clip_edit_queue_unavailable() from None
@@ -2759,7 +2761,8 @@ async def update_clip_captions(
                 },
                 [clip_id],
             )
-        updated_clip = await task_service.update_clip_captions(
+        updated_clip = await run_clip_edit(
+            task_service, "update_clip_captions",
             task_id,
             clip_id,
             caption_text,
@@ -2805,7 +2808,8 @@ async def regenerate_clip(
                 fx_job, task, task_id, "trim",
                 {"clip_id": clip_id, "start_offset": start_offset, "end_offset": end_offset}, [clip_id],
             )
-        updated_clip = await task_service.trim_clip(
+        updated_clip = await run_clip_edit(
+            task_service, "trim_clip",
             task_id, clip_id, start_offset, end_offset
         )
         return {"clip": updated_clip, "message": "Clip regenerated successfully"}
@@ -2893,7 +2897,7 @@ async def apply_task_settings(
             raise HTTPException(
                 status_code=400, detail="Selected font is not available"
             )
-        task = await task_service.update_task_settings(
+        settings_args = (
             task_id,
             font_family,
             font_size,
@@ -2902,9 +2906,19 @@ async def apply_task_settings(
             include_broll,
             apply_to_existing,
             cleanup_settings,
-            **({"edit_style": target_style.to_json()} if requested_style is not None else {}),
-            **({"fx_job": fx_job} if fx_job is not None else {}),
         )
+        settings_kwargs = {"edit_style": target_style.to_json()} if requested_style is not None else {}
+        if fx_job is None and apply_to_existing:
+            # Re-renders every clip: on Modal with RENDER_BACKEND=modal (render_offload.py).
+            task = await run_clip_edit(
+                task_service, "update_task_settings", *settings_args, **settings_kwargs
+            )
+        else:
+            task = await task_service.update_task_settings(
+                *settings_args,
+                **settings_kwargs,
+                **({"fx_job": fx_job} if fx_job is not None else {}),
+            )
         if isinstance(task, QueuedClipJob):
             # The job re-renders and then stores the cleanup settings, like the
             # synchronous path does after its regeneration (§13.0).
