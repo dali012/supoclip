@@ -40,8 +40,8 @@ Deploy-time settings (environment of the machine running ``modal deploy``):
     SUPOCLIP_MODAL_WHISPER_MODELS   Whisper models baked into the image (default small)
 """
 
-from __future__ import annotations
-
+# No ``from __future__ import annotations``: FastAPI must see the real
+# ``Request``/``Header`` types, which the dispatcher imports inside its function.
 import os
 import shutil
 import socket
@@ -316,11 +316,12 @@ def _call_state(exc: Exception) -> tuple[str, str]:
 
     function_timeout = getattr(modal_exception, "FunctionTimeoutError", None)
     output_expired = getattr(modal_exception, "OutputExpiredError", None)
+    not_found = getattr(modal_exception, "NotFoundError", None)
     still_running = (TimeoutError, getattr(modal_exception, "TimeoutError", TimeoutError))
     detail = f"{type(exc).__name__}: {exc}"[:2000]
     if function_timeout and isinstance(exc, function_timeout):
         return "failed", detail
-    if output_expired and isinstance(exc, output_expired):
+    if (output_expired and isinstance(exc, output_expired)) or (not_found and isinstance(exc, not_found)):
         return "lost", detail
     if isinstance(exc, still_running):
         return "running", ""
