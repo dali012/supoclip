@@ -171,6 +171,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/workers/video_admission.py` | Per-account render slots; holds a job until its upload is in the bucket |
 | `src/workers/host_jobs.py` | Which video jobs run on which machine (Redis); read by the render autoscaler (`deploy/autoscaler/`, `docs/autoscaling.md`) |
 | `src/render_offload.py`, `src/remote_jobs.py` | `RENDER_BACKEND=modal`: media jobs and the API's clip edits run on Modal (`deploy/modal/`, `docs/modal-render.md`); call ids kept in Redis so a retry reattaches |
+| `src/workers/healthcheck.py` | Compose health check of the workers; reads the ARQ heartbeat without importing the worker |
 | `src/workers/media_cleanup.py` | Deletion outbox, orphan sweeps, per-machine scratch cleanup |
 | `src/editor_state.py` | Clip studio sessions, drafts and export/combine jobs in PostgreSQL |
 | `src/local_volume.py` | Id of the disk behind `TEMP_DIR`; tags rows that name a local path |
@@ -353,6 +354,7 @@ Required in `.env` (root) or `backend/.env`:
 
 ```bash
 ASSEMBLY_AI_API_KEY=...              # Required: video transcription
+TRANSCRIPTION_FALLBACK=              # Optional: whisper = Whisper on the job's machine when AssemblyAI/Soniox fails (on in the Modal image)
 TRANSCRIPTION_LANGUAGE=              # Optional: empty = auto-detect; e.g. es, de, en_us forces it
 LLM=google-gla:gemini-3-flash-preview # Format: provider:model-name
 GOOGLE_API_KEY=...                   # Or OPENAI_API_KEY / ANTHROPIC_API_KEY

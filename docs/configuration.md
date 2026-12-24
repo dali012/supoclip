@@ -93,6 +93,7 @@ In most cases, edit `.env` and then rebuild or restart the stack.
 | Variable | Required | Purpose |
 |---|---|---|
 | `TRANSCRIPTION_PROVIDER` | No (`assemblyai`) | Selects transcription backend: `assemblyai`, `soniox`, `whisper`, or `youtube_captions` |
+| `TRANSCRIPTION_FALLBACK` | No (empty) | `whisper`: when AssemblyAI or Soniox fails, transcribe with Whisper (`WHISPER_MODEL_SIZE`) on the machine running the job. The Modal image turns it on. Empty: the task fails |
 | `ASSEMBLY_AI_API_KEY` | When `assemblyai` | Enables word-level transcription and speaker diarization via AssemblyAI |
 | `SONIOX_API_KEY` | When `soniox` | Enables word-level transcription and speaker diarization via Soniox Async API |
 

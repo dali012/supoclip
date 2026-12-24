@@ -26,6 +26,10 @@ class Config:
         self.transcription_provider = self._normalize_transcription_provider(
             os.getenv("TRANSCRIPTION_PROVIDER", "assemblyai")
         )
+        # "whisper": a recording AssemblyAI or Soniox could not transcribe goes through
+        # Whisper on the machine running the job (the GPU, on Modal). Off by default.
+        fallback = os.getenv("TRANSCRIPTION_FALLBACK", "").strip().lower()
+        self.transcription_fallback = fallback if fallback == "whisper" else ""
         # Empty means auto-detect the spoken language; otherwise an AssemblyAI
         # language code such as "es" or "en_us" forces it.
         self.transcription_language = self._normalize_transcription_language(

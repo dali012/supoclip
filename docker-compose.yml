@@ -80,6 +80,7 @@ x-backend-environment: &backend-environment
   OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-}"
   OLLAMA_API_KEY: "${OLLAMA_API_KEY:-}"
   TRANSCRIPTION_PROVIDER: "${TRANSCRIPTION_PROVIDER:-assemblyai}"
+  TRANSCRIPTION_FALLBACK: "${TRANSCRIPTION_FALLBACK:-}"
   TRANSCRIPTION_LANGUAGE: "${TRANSCRIPTION_LANGUAGE:-}"
   SONIOX_API_KEY: "${SONIOX_API_KEY:-}"
   SONIOX_MODEL: "${SONIOX_MODEL:-stt-async-v6}"
@@ -438,7 +439,7 @@ services:
         condition: service_healthy
 
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.tasks.WorkerSettings"]
+      test: ["CMD", ".venv/bin/python", "-P", "/app/src/workers/healthcheck.py", "supoclip_tasks"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -466,7 +467,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.cron_worker.CronWorkerSettings"]
+      test: ["CMD", ".venv/bin/python", "-P", "/app/src/workers/healthcheck.py", "supoclip_cron"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -490,7 +491,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.ai_worker.AIWorkerSettings"]
+      test: ["CMD", ".venv/bin/python", "-P", "/app/src/workers/healthcheck.py", "supoclip_ai"]
       interval: 30s
       timeout: 10s
       retries: 3

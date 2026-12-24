@@ -112,7 +112,7 @@ whose files changed; the source code is the last one.
 Sizing is set at deploy time with environment variables (GPU type, vCPUs,
 memory, containers kept warm, region); they are listed at the top of
 `deploy/modal/supoclip_modal.py`. The defaults are an L4 with 8 vCPUs and
-32 GB, at most 10 at once, none kept warm. Most of a render is ffmpeg on the
+16 GB, at most 4 at once, none kept warm. Most of a render is ffmpeg on the
 CPU (filters, captions, cropping), so vCPUs matter as much as the GPU; the GPU
 encodes (NVENC) and runs Whisper. Put the containers in the VPS's region
 (`SUPOCLIP_MODAL_REGION`, for example `eu`): every job talks to PostgreSQL and
@@ -176,10 +176,15 @@ fails, and the queue retries it.
   before a job begins. Keep one CPU container warm
   (`SUPOCLIP_MODAL_CPU_MIN=1`) if trims and caption edits should answer
   quickly; that one is billed while idle.
-- **Local transcription.** `TRANSCRIPTION_PROVIDER=whisper` in the Modal secret
-  transcribes on the GPU instead of calling AssemblyAI. Bake the model in with
-  `SUPOCLIP_MODAL_WHISPER_MODELS="small medium"` (the size `WHISPER_MODEL_SIZE`
-  names), or each new container downloads it first.
+- **Transcription.** AssemblyAI (or Soniox) transcribes. When it fails (no
+  credit, an outage, a rejected key), the job goes on with Whisper `turbo` on the
+  container's GPU (`TRANSCRIPTION_FALLBACK=whisper`, set in the image). Whisper
+  does not label speakers. A recording the provider says has no speech is not
+  sent to Whisper, which would invent words. The stored transcript counts as the
+  provider's, so a retry reuses it. `TRANSCRIPTION_PROVIDER=whisper` in the Modal
+  secret uses Whisper for everything. The size `WHISPER_MODEL_SIZE` names must be
+  baked in (`SUPOCLIP_MODAL_WHISPER_MODELS`, default `small turbo`), or each new
+  container downloads it first.
 - **Database connections.** Each Modal container keeps its own small pool
   (`DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW` in the secret). Keep
   `SUPOCLIP_MODAL_GPU_MAX + SUPOCLIP_MODAL_CPU_MAX` times that well under

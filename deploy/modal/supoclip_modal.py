@@ -27,17 +27,18 @@ Deploy-time settings (environment of the machine running ``modal deploy``):
     SUPOCLIP_MODAL_DISPATCH_SECRET  secret with SUPOCLIP_DISPATCH_TOKEN (default supoclip-dispatch)
     SUPOCLIP_MODAL_GPU              GPU type (default L4)
     SUPOCLIP_MODAL_GPU_CPU          vCPUs of a GPU container (default 8)
-    SUPOCLIP_MODAL_GPU_MEMORY_MB    memory of a GPU container (default 32768)
-    SUPOCLIP_MODAL_GPU_MAX          most GPU containers at once (default 10)
+    SUPOCLIP_MODAL_GPU_MEMORY_MB    memory of a GPU container (default 16384; more is billed only while used)
+    SUPOCLIP_MODAL_GPU_MAX          most GPU containers at once (default 4)
     SUPOCLIP_MODAL_GPU_MIN          GPU containers kept warm (default 0)
     SUPOCLIP_MODAL_GPU_JOBS         jobs one GPU container runs at once (default 1)
     SUPOCLIP_MODAL_CPU_CPU          vCPUs of a CPU container (default 4)
     SUPOCLIP_MODAL_CPU_MEMORY_MB    memory of a CPU container (default 8192)
-    SUPOCLIP_MODAL_CPU_MAX          most CPU containers at once (default 10)
+    SUPOCLIP_MODAL_CPU_MAX          most CPU containers at once (default 4)
     SUPOCLIP_MODAL_CPU_MIN          CPU containers kept warm (default 0; 1 makes trims snappy)
-    SUPOCLIP_MODAL_IDLE_SECONDS     how long an idle container stays up (default 300)
+    SUPOCLIP_MODAL_IDLE_SECONDS     how long an idle container stays up (default 120)
     SUPOCLIP_MODAL_REGION           optional region, e.g. eu or us-east (close to the VPS)
-    SUPOCLIP_MODAL_WHISPER_MODELS   Whisper models baked into the image (default small)
+    SUPOCLIP_MODAL_WHISPER_MODELS   Whisper models baked into the image (default "small turbo":
+                                    small checks word times at each cut, turbo is the transcription fallback)
 """
 
 # No ``from __future__ import annotations``: FastAPI must see the real
@@ -68,17 +69,17 @@ DISPATCH_SECRET = _env("SUPOCLIP_MODAL_DISPATCH_SECRET", "supoclip-dispatch")
 
 GPU_TYPE = _env("SUPOCLIP_MODAL_GPU", "L4")
 GPU_CPU = float(_env("SUPOCLIP_MODAL_GPU_CPU", "8"))
-GPU_MEMORY_MB = int(_env("SUPOCLIP_MODAL_GPU_MEMORY_MB", "32768"))
-GPU_MAX = int(_env("SUPOCLIP_MODAL_GPU_MAX", "10"))
+GPU_MEMORY_MB = int(_env("SUPOCLIP_MODAL_GPU_MEMORY_MB", "16384"))
+GPU_MAX = int(_env("SUPOCLIP_MODAL_GPU_MAX", "4"))
 GPU_MIN = int(_env("SUPOCLIP_MODAL_GPU_MIN", "0"))
 GPU_JOBS = max(1, int(_env("SUPOCLIP_MODAL_GPU_JOBS", "1")))
 CPU_CPU = float(_env("SUPOCLIP_MODAL_CPU_CPU", "4"))
 CPU_MEMORY_MB = int(_env("SUPOCLIP_MODAL_CPU_MEMORY_MB", "8192"))
-CPU_MAX = int(_env("SUPOCLIP_MODAL_CPU_MAX", "10"))
+CPU_MAX = int(_env("SUPOCLIP_MODAL_CPU_MAX", "4"))
 CPU_MIN = int(_env("SUPOCLIP_MODAL_CPU_MIN", "0"))
-IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_IDLE_SECONDS", "300"))
+IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_IDLE_SECONDS", "120"))
 REGION = (os.environ.get("SUPOCLIP_MODAL_REGION") or "").strip()
-WHISPER_MODELS = [m for m in _env("SUPOCLIP_MODAL_WHISPER_MODELS", "small").replace(",", " ").split() if m]
+WHISPER_MODELS = [m for m in _env("SUPOCLIP_MODAL_WHISPER_MODELS", "small turbo").replace(",", " ").split() if m]
 
 # Longer than the video worker's 3 h job timeout: the worker gives up first.
 JOB_TIMEOUT_SECONDS = 4 * 3600
@@ -139,6 +140,9 @@ render_image = (
         "FX_LIBRARY_DIR": "/app/fx_library",
         "FFMPEG_VIDEO_ENCODER": "auto",
         "EMBED_CRON_WORKER": "0",
+        # AssemblyAI (or Soniox) first; when it fails, Whisper on this container's GPU.
+        "TRANSCRIPTION_FALLBACK": "whisper",
+        "WHISPER_MODEL_SIZE": "turbo",
         "NVIDIA_DRIVER_CAPABILITIES": "compute,utility,video",
     })
     .workdir("/app")

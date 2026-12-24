@@ -732,7 +732,8 @@ def _whisper_result_to_transcript_data(whisper_result: Dict[str, Any]) -> Dict[s
     for segment in whisper_result.get("segments") or []:
         seg_words = [
             {
-                "text": w.get("word", w.get("text", "")),
+                # Whisper puts the space before each word inside it; the other providers don't.
+                "text": str(w.get("word", w.get("text", ""))).strip(),
                 "start": int(w["start"] * 1000) if isinstance(w.get("start"), float) else int(w.get("start", 0)),
                 "end": int(w["end"] * 1000) if isinstance(w.get("end"), float) else int(w.get("end", 0)),
                 "confidence": w.get("probability", w.get("confidence", 1.0)),
@@ -841,13 +842,19 @@ def get_video_transcript(
     Dispatches to AssemblyAI, Soniox, local Whisper, or YouTube captions based on
     ``TRANSCRIPTION_PROVIDER``. ``source_url`` enables the youtube_captions
     provider, which needs the original URL rather than a local file path.
+
+    With ``TRANSCRIPTION_FALLBACK=whisper``, a recording AssemblyAI or Soniox
+    could not transcribe goes through Whisper on this machine instead.
     """
     logger.info(f"Getting transcript for: {video_path}")
     runtime_config = get_config()
     provider = runtime_config.transcription_provider
 
     if provider == "soniox":
-        return _get_transcript_with_soniox(video_path, runtime_config)
+        try:
+            return _get_transcript_with_soniox(video_path, runtime_config)
+        except Exception as error:
+            return _whisper_fallback(video_path, runtime_config, error, transcription_profile(runtime_config))
     if provider == "whisper":
         return _get_transcript_with_whisper(video_path, runtime_config)
     if provider == "youtube_captions":
@@ -863,7 +870,43 @@ def get_video_transcript(
             profile=transcription_profile(runtime_config),
         )
         return text
-    return _get_transcript_with_assemblyai(video_path, speech_model, runtime_config)
+    try:
+        return _get_transcript_with_assemblyai(video_path, speech_model, runtime_config)
+    except Exception as error:
+        return _whisper_fallback(
+            video_path, runtime_config, error, transcription_profile(runtime_config, speech_model=speech_model)
+        )
+
+
+# The provider heard the recording and says nobody speaks in it. Whisper would invent words for it.
+_NO_SPEECH_ERRORS = ("no spoken audio", "does not appear to contain audio", "no audio stream")
+
+
+def _whisper_fallback(video_path: Path, runtime_config, error: Exception, profile: dict) -> str:
+    """Whisper's transcript after the configured provider failed with ``error``, else ``error`` again.
+
+    The result is stored under ``profile``, the configured provider's: the
+    pipeline trusts word timings only under the profile it asked for, and a
+    retry must reuse this transcript instead of paying for another one.
+    """
+    message = str(error).lower()
+    if (
+        getattr(runtime_config, "transcription_fallback", "") != "whisper"
+        or not _WHISPER_AVAILABLE
+        or any(text in message for text in _NO_SPEECH_ERRORS)
+    ):
+        raise error
+    logger.warning(
+        "%s transcription failed (%s); falling back to Whisper", profile.get("provider"), type(error).__name__
+    )
+    try:
+        transcript = _get_transcript_with_whisper(video_path, runtime_config, profile=profile)
+    except Exception:
+        logger.exception("Whisper fallback failed")
+        raise error
+    if not transcript.strip():
+        raise error
+    return transcript
 
 
 def _get_transcript_with_assemblyai(
@@ -1000,8 +1043,12 @@ def _get_transcript_with_soniox(video_path: Path, runtime_config) -> str:
         client.close()
 
 
-def _get_transcript_with_whisper(video_path: Path, runtime_config) -> str:
-    """Get transcript using local Whisper with word-level timestamps."""
+def _get_transcript_with_whisper(video_path: Path, runtime_config, *, profile: Optional[dict] = None) -> str:
+    """Get transcript using local Whisper with word-level timestamps.
+
+    ``profile`` is stored with the word timings when Whisper stands in for
+    another provider (``_whisper_fallback``).
+    """
     model_name = runtime_config.whisper_model
     logger.info("Starting Whisper transcription with model: %s", model_name)
     whisper_result = transcribe_with_whisper(
@@ -1009,7 +1056,7 @@ def _get_transcript_with_whisper(video_path: Path, runtime_config) -> str:
     )
 
     formatted_lines = format_transcript_for_analysis(whisper_result)
-    cache_transcript_data(video_path, whisper_result, profile=transcription_profile(runtime_config))
+    cache_transcript_data(video_path, whisper_result, profile=profile or transcription_profile(runtime_config))
 
     result = "\n".join(formatted_lines)
     logger.info(
