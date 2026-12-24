@@ -204,6 +204,8 @@ These settings affect clip generation speed, throughput, and defaults.
 | `VIDEO_JOB_DEFER_SECONDS` | `20` | How long a video over the per-account cap waits before a worker checks again (5–300). The waiting job is not charged again |
 | `QUEUE_DELAY_ALERT_SECONDS` | `600` | Pickup delay, from enqueue until a worker starts the job, that reports `queue_delay_exceeded` to PostHog |
 | `QUEUE_DELAY_ALERT_INTERVAL_SECONDS` | `900` | Minimum time between those queue-delay reports |
+| `WORKER_SINGLE_PROCESS` | empty | Run the worker container's video and cron workers in one process (`true`) or two (`false`). Empty: one with `RENDER_BACKEND=modal`, where the video worker only waits, two otherwise, so a render never holds up the schedules |
+| `BACKEND_WHISPER` | `true` | Build argument. `false` leaves Whisper and torch out of the backend image (about 1.5 GB). For a host that transcribes with AssemblyAI or Soniox, or on Modal. Needs an empty `EDGE_LISTEN_MODEL` |
 | `EMBED_CRON_WORKER` | `1` | When `1`, the worker process also starts the cron worker on queue `supoclip_cron`. Set `0` if the optional Compose `cron-worker` service (profile `cron`) is running instead, and on video workers that run on a different machine from the API |
 | `UPLOAD_COPY_WAIT_SECONDS` | `1800` | How long a video worker on another machine waits for an upload to be copied from the API's disk to object storage before the task fails (minimum 60). See [Video workers on other machines](./render-worker.md) |
 | `MAX_VIDEO_DURATION` | `5400` | Maximum source length in seconds without an active paid plan (hosted mode only, `SELF_HOST=false`; self-hosted installs have no video length limit) |

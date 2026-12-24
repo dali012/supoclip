@@ -117,7 +117,8 @@ containers kept warm, region); they are listed at the top of
 `deploy/modal/supoclip_modal.py`. A heavy container asks for 4 cores and may use
 16; Modal bills the larger of what was asked and what was used, so waiting for
 AssemblyAI costs little and rendering gets the cores. At most 4 run at once, none
-is kept warm. Renders have no GPU: Modal does not expose NVIDIA's video encoder
+is kept warm; an idle one stops after 30 seconds (`SUPOCLIP_MODAL_HEAVY_IDLE_SECONDS`), a light one after two
+minutes, because edits come in bursts. Renders have no GPU: Modal does not expose NVIDIA's video encoder
 (`libnvidia-encode`), so ffmpeg encodes on the CPU either way. Put the containers in the VPS's region
 (`SUPOCLIP_MODAL_REGION`, for example `eu`): every job talks to PostgreSQL and
 Redis many times.
@@ -144,10 +145,15 @@ VIDEO_WORKER_MAX_JOBS=16
 # Gateway: the same value as SUPOCLIP_GATEWAY_PSK in the Modal secret
 MODAL_GATEWAY_PSK=<openssl rand -hex 32>
 
-# Lighter images: no CUDA wheels, no speech model
+# Lighter images: no torch, no Whisper, no speech model
 BACKEND_CPU_ONLY=true
+BACKEND_WHISPER=false
 EDGE_LISTEN_MODEL=
 ```
+
+The worker container then runs its video and cron workers in one process
+(`WORKER_SINGLE_PROCESS`). To build the images on GitHub instead of the VPS, see
+[prebuilt images](./prebuilt-images.md).
 
 `SUPOCLIP_GATEWAY_HOST` in the Modal secret must be a name that points straight
 at the VPS; a CDN proxy in between does not pass this traffic on.
@@ -180,12 +186,14 @@ fails, and the queue retries it.
   Google Cloud container could download without an account, and no AWS or Azure
   one could, whatever the client or PO token. Modal picks the cloud, but the region
   decides which one is likely: `us-central` was Google Cloud 11 times in 19, `eu`
-  2 in 13. The rest need a cookie profile or a proxy. Set `SUPOCLIP_MODAL_RENDER_REGION=us-central` when deploying to move
-  only the renderers (a narrow region costs 1.75x Modal's base price, a broad one
-  1.15x). Modal can change this; the container's `MODAL_CLOUD_PROVIDER` tells which
-  cloud it got. Every render container also runs its own PO token
-  server on its loopback (the image sets `YOUTUBE_POT_PROVIDER_URL`), and falls
-  back to the stored [cookie profiles](./youtube-download.md#cookie-profiles).
+  2 in 13. So the renderers stay near the VPS, and a refused download moves: two
+  small `youtube_fetch` containers in `SUPOCLIP_MODAL_YOUTUBE_REGION` (default
+  `us-central`) try it at once, then two more. The first file comes back through
+  the bucket (`backend/src/youtube_relay.py`). They hold no credentials. If all
+  four are refused, the stored [cookie profiles](./youtube-download.md#cookie-profiles)
+  are next. Modal can change where containers land; `MODAL_CLOUD_PROVIDER` tells which
+  cloud one got. Every render container also runs its own PO token
+  server on its loopback (the image sets `YOUTUBE_POT_PROVIDER_URL`).
   Copy `YOUTUBE_DATA_API_KEY` to the Modal secret too: a `GOOGLE_API_KEY` made for
   Gemini is usually refused there, and titles then depend on the bot check.
   If downloads still ask to sign in, set `YOUTUBE_PROXY_URL` (a residential
@@ -214,6 +222,6 @@ fails, and the queue retries it.
 ## Turning it off
 
 Set `RENDER_BACKEND=local` and redeploy the VPS. Jobs run on the VPS worker
-again (it needs the full image: unset `BACKEND_CPU_ONLY` and
+again (it needs the full image: unset `BACKEND_CPU_ONLY`, `BACKEND_WHISPER` and
 `EDGE_LISTEN_MODEL`). Calls already running on Modal finish there; their
 results are still written to the database and the bucket.

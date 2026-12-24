@@ -159,6 +159,10 @@ ENV PRISMA_QUERY_ENGINE_LIBRARY=/app/prisma-engine/libquery_engine-debian-openss
 # Raises Node's 300-second limit for receiving a request, which cut off slow
 # streamed uploads to /api/upload with a 408 (see the file).
 COPY --chown=nextjs:nodejs frontend/server-request-timeout.cjs ./server-request-timeout.cjs
+# Puts the real hosts into an image that was built without knowing them (see the file).
+COPY --chown=nextjs:nodejs frontend/public-hosts.cjs ./public-hosts.cjs
+ARG PUBLIC_HOSTS_AT_START=false
+ENV PUBLIC_HOSTS_AT_START=${PUBLIC_HOSTS_AT_START}
 
 USER nextjs
 
@@ -168,4 +172,4 @@ ENV PORT=3107
 ENV HOSTNAME="0.0.0.0"
 
 # Start the application
-CMD ["node", "--require", "./server-request-timeout.cjs", "server.js"]
+CMD ["node", "--require", "./public-hosts.cjs", "--require", "./server-request-timeout.cjs", "server.js"]

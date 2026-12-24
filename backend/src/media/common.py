@@ -26,6 +26,8 @@ import tempfile
 
 import time
 
+import importlib.util
+
 import cv2
 
 import assemblyai as aai
@@ -36,13 +38,10 @@ import srt
 
 from datetime import timedelta
 
-try:
-    import whisper as _whisper
-
-    _WHISPER_AVAILABLE = True
-except ImportError:  # pragma: no cover - optional transcription backend
-    _whisper = None
-    _WHISPER_AVAILABLE = False
+# Whisper brings torch: seconds and hundreds of MB in every process that imports this package.
+# It is imported where a model is loaded (transcription._get_whisper_model). Images built with
+# BACKEND_WHISPER=false have no Whisper at all.
+_WHISPER_AVAILABLE = importlib.util.find_spec("whisper") is not None
 
 from ..config import get_config
 

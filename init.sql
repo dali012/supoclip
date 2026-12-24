@@ -576,6 +576,20 @@ CREATE TRIGGER update_session_updatedAt BEFORE UPDATE ON session FOR EACH ROW EX
 CREATE TRIGGER update_account_updatedAt BEFORE UPDATE ON account FOR EACH ROW EXECUTE FUNCTION update_updatedAt_column();
 CREATE TRIGGER update_verification_updatedAt BEFORE UPDATE ON verification FOR EACH ROW EXECUTE FUNCTION update_updatedAt_column();
 
+CREATE TABLE IF NOT EXISTS youtube_cookie_profiles (
+    name VARCHAR(40) PRIMARY KEY,
+    position INTEGER NOT NULL DEFAULT 0,
+    cookies_encrypted TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    signed_out BOOLEAN NOT NULL DEFAULT false,
+    retry_after TIMESTAMP WITH TIME ZONE,
+    last_error VARCHAR(500),
+    last_used_at TIMESTAMP WITH TIME ZONE,
+    refreshed_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Catch-up for databases created from an older init.sql (or before the table existed).
 -- Idempotent: safe on a fresh install and on an existing one. init.sql ends with this
 -- exact block; frontend/src/lib/schema-drift.test.ts keeps the two identical and keeps
@@ -934,17 +948,3 @@ CREATE TABLE IF NOT EXISTS maintenance_windows (
     CONSTRAINT maintenance_windows_ends_after_start CHECK (ends_at > starts_at)
 );
 CREATE INDEX IF NOT EXISTS maintenance_windows_is_published_ends_at_idx ON maintenance_windows (is_published, ends_at);
-
-CREATE TABLE IF NOT EXISTS youtube_cookie_profiles (
-    name VARCHAR(40) PRIMARY KEY,
-    position INTEGER NOT NULL DEFAULT 0,
-    cookies_encrypted TEXT NOT NULL,
-    revision INTEGER NOT NULL DEFAULT 1,
-    signed_out BOOLEAN NOT NULL DEFAULT false,
-    retry_after TIMESTAMP WITH TIME ZONE,
-    last_error VARCHAR(500),
-    last_used_at TIMESTAMP WITH TIME ZONE,
-    refreshed_at TIMESTAMP WITH TIME ZONE,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
-);

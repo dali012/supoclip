@@ -1,0 +1,98 @@
+# Builds the images a server can pull instead of building them itself (docs/prebuilt-images.md).
+# Off until the repository variable PUBLISH_IMAGES is "true".
+name: Images
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: vars.PUBLISH_IMAGES == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: frontend
+            context: .
+            file: frontend/Dockerfile
+            target: runner
+          - service: backend
+            context: .
+            file: backend/Dockerfile
+            # For a server whose jobs run on Modal: no torch, Whisper or speech model.
+            args: |
+              BACKEND_CPU_ONLY=true
+              BACKEND_WHISPER=false
+              EDGE_LISTEN_MODEL=
+          - service: mcp
+            context: ./mcp
+            file: mcp/Dockerfile
+          - service: postgres
+            context: .
+            file: Dockerfile.postgres
+          - service: modal-gateway
+            context: ./deploy/modal/gateway
+            file: deploy/modal/gateway/Dockerfile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # The site's addresses end up in the frontend's files, and the image is public. It is built with made-up
+      # hosts as long as the real ones; frontend/public-hosts.cjs fills those in when the container starts.
+      - id: prepare
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SERVICE: ${{ matrix.service }}
+          APP_LENGTH: ${{ vars.APP_HOST_LENGTH }}
+          API_LENGTH: ${{ vars.API_HOST_LENGTH }}
+          SELF_HOST: ${{ vars.SELF_HOST || 'true' }}
+        run: |
+          echo "image=ghcr.io/${REPOSITORY,,}-$SERVICE" >> "$GITHUB_OUTPUT"
+          [ "$SERVICE" = frontend ] || exit 0
+          host() {
+            local fill=$(( $2 - 17 ))
+            [ "$fill" -ge 0 ] || { echo "Set APP_HOST_LENGTH and API_HOST_LENGTH (17 or more)" >&2; exit 1; }
+            printf '%s-host-%s.invalid' "$1" "$(printf '%*s' "$fill" '' | tr ' ' x)"
+          }
+          app=$(host app "${APP_LENGTH:-0}"); api=$(host api "${API_LENGTH:-0}")
+          {
+            echo "args<<END"
+            echo "NEXT_PUBLIC_APP_URL=https://$app"
+            echo "NEXT_PUBLIC_API_URL=https://$api"
+            echo "NEXT_PUBLIC_SELF_HOST=$SELF_HOST"
+            echo "PUBLIC_HOSTS_AT_START=true"
+            echo "END"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          build-args: |
+            ${{ matrix.args }}
+            ${{ steps.prepare.outputs.args }}
+          tags: |
+            ${{ steps.prepare.outputs.image }}:main
+            ${{ steps.prepare.outputs.image }}:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,scope=${{ matrix.service }},mode=max

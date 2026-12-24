@@ -1,0 +1,151 @@
+"""Download a YouTube video from other addresses, when YouTube refuses this container's.
+
+YouTube refuses some clouds' addresses outright and lets others through
+(docs/modal-render.md has the counts). The renderers belong next to the
+database, which is not where the welcome addresses are, so only the download
+moves: ``YoutubeFetch`` in deploy/modal/supoclip_modal.py runs in another
+region, one download per container. It holds no credential. The caller hands it
+a presigned URL for one object, then takes the file from the bucket.
+"""
+
+import logging
+import os
+import uuid
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import yt_dlp
+
+from .media_storage import VIDEO_SUFFIXES, MediaStorage
+
+logger = logging.getLogger(__name__)
+
+APP_ENV = "SUPOCLIP_YOUTUBE_FETCH_APP"  # Set in the Modal render image.
+
+# Each container may land on a refused address, so two go at once and the first file wins.
+ROUNDS = 2
+PER_ROUND = 2
+URL_SECONDS = 3600
+
+
+def relay_app() -> str:
+    return os.getenv(APP_ENV, "").strip()
+
+
+def fetch(url: str, video_id: str, max_height: Optional[int], upload_url: str) -> dict[str, Any]:
+    """Runs in the other region: an anonymous download, put at ``upload_url``.
+
+    Returns ``{"suffix": ".mp4"}`` or ``{"error": message}`` with YouTube's own words.
+    """
+    import tempfile
+
+    import requests
+
+    from .youtube_cookies import direct_params
+    from .youtube_utils import YouTubeDownloader
+
+    with tempfile.TemporaryDirectory() as directory:
+        options = {
+            **YouTubeDownloader().get_optimal_download_options(video_id, max_height),
+            **direct_params(),
+            "outtmpl": str(Path(directory) / f"{video_id}.%(ext)s"),
+        }
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                ydl.download([url])
+        except yt_dlp.utils.DownloadError as error:
+            return {"error": str(error)}
+        files = [f for f in Path(directory).iterdir() if f.suffix.lower() in VIDEO_SUFFIXES]
+        if not files:
+            return {"error": "The download left no video file"}
+        file = max(files, key=lambda f: f.stat().st_size)
+        with file.open("rb") as body:
+            response = requests.put(upload_url, data=body, timeout=(10, 600))
+        if not response.ok:
+            # Not raise_for_status(): its message holds the presigned URL.
+            return {"error": f"Storing the download failed with HTTP {response.status_code}"}
+        return {"suffix": file.suffix.lower()}
+
+
+def _spawn(app: str) -> Callable[..., Any]:
+    import modal  # Only there inside a Modal container, the one place the app is set.
+
+    return modal.Function.from_name(app, "youtube_fetch").spawn
+
+
+def download(url: str, video_id: str, max_height: Optional[int], directory: Path) -> Optional[Path]:
+    """The video in ``directory``, or None when the relay is off or nobody got through.
+
+    Raises ``DownloadError`` when YouTube says the video itself is unavailable.
+    """
+    from .youtube_cookies import is_account_worth_trying
+
+    app = relay_app()
+    if not app:
+        return None
+    storage = MediaStorage()
+    if not storage.enabled:
+        return None
+    try:
+        spawn = _spawn(app)
+    except Exception as error:  # noqa: BLE001 - the accounts are next
+        logger.warning("The YouTube relay is unavailable: %s", type(error).__name__)
+        return None
+    for _ in range(ROUNDS):
+        result = _round(storage, spawn, url, video_id, max_height, directory)
+        if isinstance(result, Path):
+            return result
+        for message in result:
+            error = yt_dlp.utils.DownloadError(message)
+            if message.startswith("ERROR:") and not is_account_worth_trying(error):
+                raise error
+    logger.warning("YouTube refused every relayed download of %s", video_id)
+    return None
+
+
+def _round(storage: MediaStorage, spawn, url, video_id, max_height, directory: Path) -> Path | list[str]:
+    """One set of containers: the first file, or what each of them was told."""
+    # Below sources/, where the orphan sweep removes what a killed job leaves behind.
+    keys = [storage.key("sources", "youtube-relay", uuid.uuid4().hex, "video.mp4") for _ in range(PER_ROUND)]
+    calls: dict[str, Any] = {}
+    errors: list[str] = []
+    pool = ThreadPoolExecutor(PER_ROUND)
+    try:
+        for key in keys:
+            upload_url = storage.client.generate_presigned_url(
+                "put_object", Params={"Bucket": storage.bucket, "Key": key}, ExpiresIn=URL_SECONDS,
+            )
+            calls[key] = spawn(url, video_id, max_height, upload_url)
+        waiting = {pool.submit(call.get): key for key, call in calls.items()}
+        while waiting:
+            finished, _ = wait(waiting, return_when=FIRST_COMPLETED)
+            for future in finished:
+                key = waiting.pop(future)
+                try:
+                    result = future.result()
+                except Exception as error:  # noqa: BLE001 - the other container may still do it
+                    result = {"error": type(error).__name__}
+                calls.pop(key)
+                if "suffix" in result:
+                    path = directory / f"{video_id}{result['suffix']}"
+                    storage.client.download_file(storage.bucket, key, str(path))
+                    logger.info("YouTube video %s came through the relay", video_id)
+                    return path
+                errors.append(result["error"])
+        return errors
+    except Exception as error:  # noqa: BLE001 - Modal or the bucket failed; the accounts are next
+        logger.warning("The YouTube relay failed: %s", type(error).__name__)
+        return errors
+    finally:
+        for call in calls.values():
+            try:
+                call.cancel(terminate_containers=True)
+            except Exception as error:  # noqa: BLE001
+                logger.warning("Could not cancel a relayed download: %s", type(error).__name__)
+        pool.shutdown(wait=False)
+        for key in keys:
+            try:
+                storage.client.delete_object(Bucket=storage.bucket, Key=key)
+            except Exception as error:  # noqa: BLE001 - the sweep removes it later
+                logger.warning("Could not delete a relayed download: %s", type(error).__name__)

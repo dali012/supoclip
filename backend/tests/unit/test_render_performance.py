@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import asyncio
 import json
 import re
@@ -874,3 +875,62 @@ async def test_single_encoder_cancellation_and_failed_save_cleanup(tmp_path, fai
                                    source_type="upload", should_cancel=cancelled)
     assert len(rendered) == (2 if fail_save else 1)
     assert not any(path.exists() for path in rendered)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upload_fails", [False, True])
+async def test_clips_are_uploaded_side_by_side_before_the_locked_save(monkeypatch, tmp_path, upload_fails):
+    from src.services import task_service as ts_mod
+
+    service = build_task_service()
+    service.config.clip_render_concurrency = 2
+    service.config.temp_dir = str(tmp_path)
+    service.task_repo.get_task_by_id = AsyncMock(return_value={"status": "queued"})
+    service.task_repo.save_workflow_plan = AsyncMock()
+    service.video_service.process_video_complete = AsyncMock(return_value={
+        "video_path": str(tmp_path / "src.mp4"), "transcript": "hello", "analysis_json": "{}", "segments": [],
+        "segments_to_render": [
+            {"start_time": "00:00", "end_time": "00:10", "text": "one"},
+            {"start_time": "00:10", "end_time": "00:20", "text": "two"},
+        ],
+    })
+
+    async def render(_video, seg, idx, out_dir, *_args, **_kwargs):
+        path = Path(out_dir) / f"clip_{idx + 1}.mp4"
+        path.write_bytes(b"mp4")
+        return {"clip_id": idx + 1, "filename": path.name, "path": str(path), "duration": 10.0,
+                "start_time": seg["start_time"], "end_time": seg["end_time"], "text": seg["text"]}
+
+    both = threading.Barrier(2, timeout=5)  # Broken unless the two uploads overlap.
+
+    class Storage:
+        def persist_clip(self, path, task_id):
+            if upload_fails:
+                raise OSError("bucket down")
+            both.wait()
+            return f"s3://bucket/{task_id}/{Path(path).name}"
+
+    saved, deleted = [], []
+
+    async def create_clip(_db, **kwargs):
+        saved.append(kwargs["file_path"])
+        return f"id-{kwargs['clip_order']}"
+
+    async def queue_delete(_db, path):
+        deleted.append(Path(path).name)
+
+    service.video_service.create_single_clip = AsyncMock(side_effect=render)
+    service.clip_repo.create_clip = AsyncMock(side_effect=create_clip)
+    monkeypatch.setattr(ts_mod, "MediaStorage", Storage)
+    monkeypatch.setattr(ts_mod, "queue_delete", queue_delete)
+
+    run = service.process_task(task_id="task-up", url="upload://src.mp4", source_type="upload")
+    if upload_fails:
+        with pytest.raises(OSError):
+            await run
+        assert saved == []
+        assert list(tmp_path.rglob("clip_*.mp4")) == []
+    else:
+        await run
+        assert saved == ["s3://bucket/task-up/clip_1.mp4", "s3://bucket/task-up/clip_2.mp4"]
+        assert deleted == ["clip_1.mp4", "clip_2.mp4"]

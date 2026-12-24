@@ -171,6 +171,8 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/workers/video_admission.py` | Per-account render slots; holds a job until its upload is in the bucket |
 | `src/workers/host_jobs.py` | Which video jobs run on which machine (Redis); read by the render autoscaler (`deploy/autoscaler/`, `docs/autoscaling.md`) |
 | `src/render_offload.py`, `src/remote_jobs.py` | `RENDER_BACKEND=modal`: media jobs and the API's clip edits run on Modal (`deploy/modal/`, `docs/modal-render.md`); call ids kept in Redis so a retry reattaches |
+| `src/youtube_relay.py` | On Modal: a YouTube download YouTube refused is tried from containers in another region, before the stored accounts |
+| `src/workers/run_workers.py`, `src/workers/combined.py` | The worker container's command: video + cron workers, in one process with `RENDER_BACKEND=modal` |
 | `src/workers/healthcheck.py` | Compose health check of the workers; reads the ARQ heartbeat without importing the worker |
 | `src/youtube_cookies.py` | YouTube accounts (encrypted cookies) a direct yt-dlp download falls back to, in order; renewed on use and by cron |
 | `src/workers/media_cleanup.py` | Deletion outbox, orphan sweeps, per-machine scratch cleanup |
@@ -405,6 +407,8 @@ UPLOAD_COPY_WAIT_SECONDS=1800        # Worker on another machine: wait for an up
 RENDER_BACKEND=local                 # local | modal: heavy jobs run in Modal containers (docs/modal-render.md)
 MODAL_DISPATCH_URL=                  # Modal app dispatcher URL (+ MODAL_DISPATCH_TOKEN); MODAL_OFFLOAD_CLIP_EDITS=true
 MODAL_GATEWAY_PSK=                   # stunnel PSK that lets Modal reach Redis/PostgreSQL (modal-gateway service)
+BACKEND_WHISPER=true                 # Build arg: false = no torch/Whisper in the backend image (Modal does it)
+WORKER_SINGLE_PROCESS=               # Video + cron workers in one process; empty = with RENDER_BACKEND=modal
 VIDEO_WORKER_MAX_JOBS=4              # Video worker concurrency (16+ when it only dispatches to Modal)
 AI_EDIT_DAILY_LIMIT=150              # Studio AI edits per user per day (needs ANTHROPIC_API_KEY)
 AGENT_MODEL=claude-sonnet-5-5        # Agent home screen model (needs ANTHROPIC_API_KEY)

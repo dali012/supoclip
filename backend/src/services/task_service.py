@@ -963,6 +963,16 @@ class TaskService(ClipEditingMixin):
                     await check_cancelled()
                     logger.warning("Required %s %d failed to render; retrying once", noun, seg_index + 1)
                     info = await render_once()
+                if info:
+                    if time_map:
+                        info = await run_in_thread(restore_clip_timeline, info, time_map, seg)
+                    # Upload here, next to the other renders: the save below holds the task's row lock and
+                    # takes one clip at a time. An upload whose save never commits is an orphan the sweep removes.
+                    try:
+                        info["stored_path"] = await run_in_thread(MediaStorage().persist_clip, info["path"], task_id)
+                    except BaseException:
+                        pending_clip_paths.add(Path(info["path"]))
+                        raise
                 return info
 
             inflight: Dict[int, asyncio.Task] = {}
@@ -1034,10 +1044,6 @@ class TaskService(ClipEditingMixin):
                         if need_preview
                         else None
                     )
-                    if time_map:
-                        clip_info = await run_in_thread(
-                            restore_clip_timeline, clip_info, time_map, segment
-                        )
                     workflow_fields: Dict[str, Any] = {}
                     if segment.get("hook_type") == "fallback":
                         # The segment spans the stretch the render looked in; the labels show what the clip plays.
@@ -1072,7 +1078,7 @@ class TaskService(ClipEditingMixin):
                                 self.db,
                                 task_id=task_id,
                                 filename=clip_info["filename"],
-                                file_path=clip_info["path"],
+                                file_path=clip_info["stored_path"],
                                 start_time=clip_info["start_time"],
                                 end_time=clip_info["end_time"],
                                 duration=clip_info["duration"],
@@ -1090,6 +1096,10 @@ class TaskService(ClipEditingMixin):
                                 **workflow_fields,
                                 **({"fx_meta": clip_info["fx_meta"]} if clip_info.get("fx_meta") else {}),
                             )
+
+                            if clip_info["stored_path"] != clip_info["path"]:
+                                # The local copy goes once the stored one is committed.
+                                await queue_delete(self.db, clip_info["path"])
 
                             # Update task's clip IDs array
                             next_clip_ids = {**clip_ids_by_order, clip_order: clip_id}

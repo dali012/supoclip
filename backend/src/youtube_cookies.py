@@ -190,10 +190,12 @@ def is_account_worth_trying(error: BaseException) -> bool:
     )
 
 
-def run_direct(options: dict[str, Any], work: Callable[[Any], T]) -> T:
+def run_direct(options: dict[str, Any], work: Callable[[Any], T],
+               elsewhere: Optional[Callable[[], Optional[T]]] = None) -> T:
     """``work(ydl)`` anonymously, then with each stored account while YouTube refuses the visitor.
 
-    Raises the last refusal when nobody gets through; any other error is raised at once.
+    ``elsewhere`` does the work anonymously from other addresses, and is asked before an account is
+    used; None from it means it was refused too. Raises the last refusal when nobody gets through; any other error is raised at once.
     """
     options = {**options, **direct_params()}
     try:
@@ -203,6 +205,10 @@ def run_direct(options: dict[str, Any], work: Callable[[Any], T]) -> T:
         if not is_account_worth_trying(error):
             raise
         refusal = error
+    if elsewhere is not None:
+        result = elsewhere()
+        if result is not None:
+            return result
     # A host whose downloads run on Modal leaves the accounts to those containers.
     for profile in [] if render_offload.offloading_enabled() else cookie_profiles():
         logger.info("YouTube refused the anonymous request; trying cookie profile %s", profile.name)

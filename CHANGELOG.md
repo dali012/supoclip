@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-24
 
-- **Under the hood:** Self-hosted installs can run downloads, transcription and rendering on Modal, with Whisper on a GPU taking over when AssemblyAI fails. The workers' health check no longer keeps a processor busy on small servers. YouTube downloads from a server's own address can use PO tokens and stored sign-in cookies that renew themselves. ([#1](https://github.com/dali012/supoclip/pull/1))
+- **Under the hood:** Self-hosted installs can run downloads, transcription and rendering on Modal, with Whisper on a GPU taking over when AssemblyAI fails. The workers' health check no longer keeps a processor busy on small servers. YouTube downloads from a server's own address can use PO tokens and stored sign-in cookies. Finished clips are saved side by side, a refused YouTube download is tried again from another region, and servers can use images built by GitHub instead of building them. ([#1](https://github.com/dali012/supoclip/pull/1))
 
 ## 2026-12-23
 

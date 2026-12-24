@@ -4,7 +4,7 @@ Deploy from the repository root, with the Modal CLI logged in:
 
     modal deploy deploy/modal/supoclip_modal.py
 
-Four pieces:
+Five pieces:
 
 - ``HeavyRenderer``: video generation, studio preparation, exports. CPU only:
   Modal's GPU containers do not expose NVIDIA's video encoder, so ffmpeg would
@@ -12,6 +12,8 @@ Four pieces:
 - ``LightRenderer``: short re-encodes and the API's clip edits (trim, split,
   merge, captions, settings re-render).
 - ``Whisper``: transcription on a GPU, started only when AssemblyAI fails.
+- ``youtube_fetch``: one YouTube download from another region, when YouTube
+  refuses the renderer's address (``backend/src/youtube_relay.py``).
 - ``dispatch``: the HTTPS endpoint the application host calls
   (``backend/src/render_offload.py``). It starts a call, reports on it and
   cancels it; it never touches the database or the bucket itself.
@@ -35,10 +37,12 @@ Deploy-time settings (environment of the machine running ``modal deploy``):
     SUPOCLIP_MODAL_LIGHT_MAX        (default 4)
     SUPOCLIP_MODAL_LIGHT_MIN        (default 0; 1 makes trims snappy)
     SUPOCLIP_MODAL_WHISPER_GPU      GPU type of the Whisper fallback (default L4)
-    SUPOCLIP_MODAL_IDLE_SECONDS     how long an idle container stays up (default 120)
+    SUPOCLIP_MODAL_IDLE_SECONDS     how long an idle light container stays up (default 120: edits come in bursts)
+    SUPOCLIP_MODAL_HEAVY_IDLE_SECONDS  the same for a heavy container (default 30)
     SUPOCLIP_MODAL_REGION           optional region, e.g. eu or us-east (close to the VPS)
-    SUPOCLIP_MODAL_RENDER_REGION    region of the renderers only (default: the one above). They download from
-                                    YouTube, which blocks some clouds' addresses: docs/modal-render.md
+    SUPOCLIP_MODAL_RENDER_REGION    region of the renderers only (default: the one above)
+    SUPOCLIP_MODAL_YOUTUBE_REGION   region of youtube_fetch (default us-central, whose addresses YouTube refuses
+                                    least: docs/modal-render.md)
     SUPOCLIP_MODAL_WHISPER_MODELS   Whisper models baked into the image (default "small turbo":
                                     small checks word times at each cut, turbo is the transcription fallback)
 """
@@ -84,9 +88,11 @@ LIGHT_MEMORY_MB = int(_env("SUPOCLIP_MODAL_LIGHT_MEMORY_MB", "4096"))
 LIGHT_MAX = int(_env("SUPOCLIP_MODAL_LIGHT_MAX", "4"))
 LIGHT_MIN = int(_env("SUPOCLIP_MODAL_LIGHT_MIN", "0"))
 WHISPER_GPU = _env("SUPOCLIP_MODAL_WHISPER_GPU", "L4")
-IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_IDLE_SECONDS", "120"))
+LIGHT_IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_IDLE_SECONDS", "120"))
+HEAVY_IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_HEAVY_IDLE_SECONDS", "30"))
 REGION = (os.environ.get("SUPOCLIP_MODAL_REGION") or "").strip()
 RENDER_REGION = (os.environ.get("SUPOCLIP_MODAL_RENDER_REGION") or "").strip() or REGION
+YOUTUBE_REGION = _env("SUPOCLIP_MODAL_YOUTUBE_REGION", "us-central")
 WHISPER_MODELS = [m for m in _env("SUPOCLIP_MODAL_WHISPER_MODELS", "small turbo").replace(",", " ").split() if m]
 
 # Longer than the video worker's 3 h job timeout: the worker gives up first.
@@ -163,6 +169,7 @@ render_image = (
         "TRANSCRIPTION_FALLBACK": "whisper",
         "WHISPER_MODEL_SIZE": "turbo",
         "SUPOCLIP_WHISPER_APP": APP_NAME,
+        "SUPOCLIP_YOUTUBE_FETCH_APP": APP_NAME,
     })
     .workdir("/app")
     .add_local_dir(REPO / "frontend/src/lib/fx/core", "/frontend/src/lib/fx/core", copy=True)
@@ -305,6 +312,16 @@ class _Runner:
 
         return await execute(self._redis, name, args, kwargs, job)
 
+    async def _close(self) -> None:
+        """Before Modal closes the event loop, which would complain about the sweeper still being there."""
+        import asyncio
+
+        if self._sweeper is not None:
+            self._sweeper.cancel()
+            await asyncio.gather(self._sweeper, return_exceptions=True)
+        if self._redis is not None:
+            await self._redis.aclose()
+
 
 @app.cls(
     image=render_image,
@@ -312,7 +329,7 @@ class _Runner:
     memory=HEAVY_MEMORY_MB,
     timeout=JOB_TIMEOUT_SECONDS,
     secrets=[modal.Secret.from_name(RENDER_SECRET)],
-    scaledown_window=IDLE_SECONDS,
+    scaledown_window=HEAVY_IDLE_SECONDS,
     min_containers=HEAVY_MIN,
     max_containers=HEAVY_MAX,
     retries=0,  # The video queue retries, with its own try count.
@@ -322,6 +339,10 @@ class HeavyRenderer(_Runner):
     @modal.enter()
     def start(self) -> None:
         self._setup()
+
+    @modal.exit()
+    async def stop(self) -> None:
+        await self._close()
 
     @modal.method()
     async def run(self, name: str, args: list, kwargs: dict, job: dict) -> dict:
@@ -334,7 +355,7 @@ class HeavyRenderer(_Runner):
     memory=LIGHT_MEMORY_MB,
     timeout=JOB_TIMEOUT_SECONDS,
     secrets=[modal.Secret.from_name(RENDER_SECRET)],
-    scaledown_window=IDLE_SECONDS,
+    scaledown_window=LIGHT_IDLE_SECONDS,
     min_containers=LIGHT_MIN,
     max_containers=LIGHT_MAX,
     retries=0,
@@ -345,6 +366,10 @@ class LightRenderer(_Runner):
     @modal.enter()
     def start(self) -> None:
         self._setup()
+
+    @modal.exit()
+    async def stop(self) -> None:
+        await self._close()
 
     @modal.method()
     async def run(self, name: str, args: list, kwargs: dict, job: dict) -> dict:
@@ -381,6 +406,29 @@ class Whisper:
             file.flush()
             # Timings are numpy floats.
             return json.dumps(run_whisper(Path(file.name), model, language), default=float)
+
+
+# --- YouTube ----------------------------------------------------------------------
+
+@app.function(
+    image=render_image,
+    cpu=1,
+    memory=1024,
+    timeout=1800,
+    single_use_containers=True,  # Another try should get another address.
+    max_containers=8,
+    region=YOUTUBE_REGION,
+)
+def youtube_fetch(url: str, video_id: str, max_height: int | None, upload_url: str) -> dict:
+    """``fetch`` in backend/src/youtube_relay.py. No secrets: it writes to the one URL it is given."""
+    start_pot_provider()
+    try:
+        _wait_for_port(BGUTIL_PORT, 20)
+    except RuntimeError:
+        print("The PO token server did not start")
+    from src.youtube_relay import fetch
+
+    return fetch(url, video_id, max_height, upload_url)
 
 
 # --- Dispatcher -------------------------------------------------------------------

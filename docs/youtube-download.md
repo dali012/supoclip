@@ -212,7 +212,8 @@ Then delete the files. Cookies are a login: the `youtube_cookie_profiles` table 
 - **Renewal.** Every download saves the cookies YouTube sent back, and the cron worker's `scheduled_cookie_refresh` opens YouTube with each account every six hours, on the machine that downloads.
 - **One place.** With `RENDER_BACKEND=modal` only the Modal containers use the accounts, never the host itself.
 - **Refused account.** It rests for six hours, and the next one is used.
-- **Signed out.** Nothing can renew a session Google ended. The profile is skipped, `status` shows `signed_out`, and the log has an error; import a new export under the same name.
+- **On Modal, last.** A refused download is first tried [from another region](./modal-render.md#limits-and-notes) without an account.
+- **Signed out.** Expect it: in a test on 2026-12-24 Google ended a fresh session within 20 minutes of its use from a datacenter. Do not count on accounts alone. Nothing can renew a session Google ended. The profile is skipped, `status` shows `signed_out`, and the log has an error; import a new export under the same name.
 
 ## Keeping yt-dlp current
 

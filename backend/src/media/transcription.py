@@ -28,7 +28,6 @@ from .common import (
     TRANSCRIPT_CACHE_SCHEMA_VERSION,
     _WHISPER_AVAILABLE,
     _WHISPER_MODEL_CACHE,
-    _whisper,
     logger,
 )
 from .ffmpeg import (
@@ -696,8 +695,10 @@ def _get_whisper_model(model_name: str = "base"):
             "Whisper is not installed. Install it with: uv add openai-whisper"
         )
     if model_name not in _WHISPER_MODEL_CACHE:
+        import whisper
+
         logger.info("Loading Whisper model: %s", model_name)
-        _WHISPER_MODEL_CACHE[model_name] = _whisper.load_model(model_name)
+        _WHISPER_MODEL_CACHE[model_name] = whisper.load_model(model_name)
     return _WHISPER_MODEL_CACHE[model_name]
 
 

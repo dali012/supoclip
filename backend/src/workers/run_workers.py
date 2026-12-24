@@ -5,6 +5,10 @@ and frontend. Cron jobs have to survive that command, and they have to stay
 off the video queue. This module is the worker container's command: one
 process renders, a second drains ``supoclip_cron``.
 
+With ``RENDER_BACKEND=modal`` the video worker only waits on Modal, so both
+workers share one process (``combined.py``) instead of each loading the media
+code. ``WORKER_SINGLE_PROCESS=true|false`` overrides that.
+
 Set ``EMBED_CRON_WORKER=0`` when the optional Compose ``cron-worker`` service
 (profile ``cron``) is running instead. A stable cron job id makes running
 both safe, but one scheduler is enough.
@@ -17,6 +21,9 @@ import signal
 import subprocess
 import sys
 
+from ..render_offload import offloading_enabled
+
+COMBINED_WORKER = "src.workers.combined"
 VIDEO_WORKER = "src.workers.tasks.WorkerSettings"
 CRON_WORKER = "src.workers.cron_worker.CronWorkerSettings"
 
@@ -33,10 +40,24 @@ def worker_settings(embed_cron: bool | None = None) -> list[str]:
     return settings
 
 
+def single_process() -> bool:
+    """Whether the video and cron workers run in one process."""
+    raw = os.getenv("WORKER_SINGLE_PROCESS", "").strip().lower()
+    if raw:
+        return raw not in {"0", "false", "no", "off"}
+    # A render on this machine must not hold up the schedules, nor take them down with it.
+    return offloading_enabled()
+
+
+def worker_commands() -> list[list[str]]:
+    settings = worker_settings()
+    if len(settings) > 1 and single_process():
+        return [[sys.executable, "-m", COMBINED_WORKER]]
+    return [[sys.executable, "-m", "arq", name] for name in settings]
+
+
 def main() -> int:
-    commands = [
-        [sys.executable, "-m", "arq", settings] for settings in worker_settings()
-    ]
+    commands = worker_commands()
     children = [subprocess.Popen(command) for command in commands]
     stopping = False
 

@@ -36,8 +36,14 @@ COPY backend/pyproject.toml backend/uv.lock* ./
 
 # New self-hosted setups can select CPU wheels without changing legacy builds.
 ARG BACKEND_CPU_ONLY=false
+# false leaves out Whisper and torch (about 1.5 GB): for a host that transcribes with AssemblyAI or Soniox, or on Modal.
+# It needs an empty EDGE_LISTEN_MODEL.
+ARG BACKEND_WHISPER=true
 RUN uv venv .venv && \
-    if [ "$BACKEND_CPU_ONLY" = "true" ]; then \
+    if [ "$BACKEND_WHISPER" != "true" ]; then \
+      uv sync --frozen --extra cpu --no-install-package torch --no-install-package openai-whisper \
+        --no-install-package triton --no-install-package numba --no-install-package llvmlite; \
+    elif [ "$BACKEND_CPU_ONLY" = "true" ]; then \
       uv sync --frozen --extra cpu; \
     else \
       uv sync --frozen --extra cuda; \

@@ -40,6 +40,7 @@ from .youtube_proxy import (
     redact_secrets,
     video_format_selector,
 )
+from . import youtube_relay
 from .youtube_cookies import direct_params, run_direct
 from .rapidapi_youtube_downloader import download_video_via_rapidapi
 
@@ -644,7 +645,12 @@ def _download_youtube_video_with_ytdlp(
                 video_id, int(quality) if quality else None
             )
 
-            run_direct(ydl_opts, lambda ydl: ydl.download([url]))
+            run_direct(
+                ydl_opts, lambda ydl: ydl.download([url]),
+                elsewhere=lambda: youtube_relay.download(
+                    url, video_id, int(quality) if quality else None, downloader.temp_dir,
+                ),
+            )
 
             logger.info(f"Searching for downloaded file: {video_id}.*")
             downloaded_files = [
