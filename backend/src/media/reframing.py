@@ -7,6 +7,7 @@ from typing import Optional
 from typing import Sequence
 from pathlib import Path
 from typing import Tuple
+from typing import Union
 import cv2
 import numpy as np
 import re
@@ -15,7 +16,6 @@ import math
 import os
 import subprocess
 import tempfile
-import threading
 from .common import (
     HOOK_TITLE_SECONDS,
     FACE_PRESENCE_MIN_AREA,
@@ -41,6 +41,7 @@ from .common import (
 )
 from .framing_report import foreground, scene_foregrounds
 from .motion_crop import pan_curve, precision_crop, simplify_path
+from .people_path import follow_people
 from .face_detection import open_haar_cascade, open_yunet_detector
 from .scene_context import (
     ContextAnalyzer,
@@ -873,6 +874,35 @@ def _scene_cuts_from_look(times: Sequence[float], thumbs: Sequence[np.ndarray]) 
     return cuts
 
 
+# A cut the tests above miss for good: between two dark shots every change is small, and in a clip of busy shots
+# the threshold sits above its ordinary cuts. The arrangement of light and dark still changes at once. The
+# correlation of two samples' brightness does not depend on how bright or contrasty they are: it stays high within
+# a shot and drops for the one step across a cut. Confirmed at the full frame rate like the look test's finds.
+# (Reviewed clips: about half of the missed hard cuts are found this way, and one in three finds is refused.)
+SHAPE_CUT_MAX = 0.55          # correlation of the samples either side of the cut, at most
+SHAPE_CUT_DROP = 0.25         # ... and this much below the steps before and after it
+
+
+def _scene_cuts_from_shape(times: Sequence[float], thumbs: Sequence[np.ndarray]) -> List[float]:
+    """Cuts where the picture's arrangement changes in one step, however dark it is (see SHAPE_CUT_*)."""
+    count = min(len(times), len(thumbs))
+    if count < 4:
+        return []
+    grey = np.stack([np.asarray(t, dtype=np.float32) for t in thumbs[:count]]).mean(axis=-1).reshape(count, -1)
+    grey -= grey.mean(axis=1, keepdims=True)
+    norms = np.sqrt((grey ** 2).sum(axis=1))
+    # An even picture (black, white) has no arrangement to compare.
+    plain = norms < 1.0 * np.sqrt(grey.shape[1])
+    alike = (grey[1:] * grey[:-1]).sum(axis=1) / np.maximum(norms[1:] * norms[:-1], 1e-6)
+    alike[plain[1:] | plain[:-1]] = 1.0
+    cuts: List[float] = []
+    for i, step in enumerate(alike):
+        beside = [float(alike[j]) for j in (i - 1, i + 1) if 0 <= j < len(alike)]
+        if step < SHAPE_CUT_MAX and step <= min(beside) - SHAPE_CUT_DROP:
+            cuts.append(float(times[i + 1]))
+    return cuts
+
+
 def _look_cuts_on_real_cuts(
     input_path: Path,
     finds: Sequence[float],
@@ -1190,10 +1220,10 @@ def analyze_vertical_clip(
             input_path, collected, source_width=width, source_height=height, **pack_kwargs
         )
     cuts = sorted(set(_scene_cuts_from_diffs(diffs)) | set(context_scene_cuts(context)))
-    finds = [
-        c for c in _scene_cuts_from_look(thumb_times, thumbs)
-        if not any(abs(c - known) < LOOK_CUT_SAME for known in cuts)
-    ]
+    finds: List[float] = []
+    for c in sorted({*_scene_cuts_from_look(thumb_times, thumbs), *_scene_cuts_from_shape(thumb_times, thumbs)}):
+        if not any(abs(c - known) < LOOK_CUT_SAME for known in [*cuts, *finds[-1:]]):
+            finds.append(c)
     if finds:
         look_kwargs: Dict[str, Any] = {}
         if keep_ranges and len(keep_ranges) >= 2:
@@ -1205,7 +1235,7 @@ def analyze_vertical_clip(
             look_kwargs["clip_duration"] = clip_duration
         confirmed = _look_cuts_on_real_cuts(input_path, finds, idx / sample_fps, **look_kwargs)
         if confirmed:
-            logger.info("Scene changes into busy footage: %s", [round(c, 2) for c in confirmed])
+            logger.info("Scene changes the sampled tests missed: %s", [round(c, 2) for c in confirmed])
             cuts = sorted(set(cuts) | set(confirmed))
     return track, cuts, face_samples, context
 
@@ -1505,7 +1535,7 @@ FIT_CHAIN = (
 )
 
 
-FitWindow = Tuple[float, float, Optional[int], int]
+FitWindow = Tuple[float, float, Optional[int], Union[int, str]]
 
 
 def plan_fit_windows(
@@ -1751,6 +1781,7 @@ def keep_crops_inside_picture(
         else:
             centre = (left + right) / 2
         inside = {"x": centre, "fill_x": centre, "inner_picture": [round(left, 4), round(right, 4)]}
+        shot = {key: value for key, value in shot.items() if key != "path"}
         if shot["kind"] == "face":
             if right - left > share * INNER_TRACKING_ROOM:
                 kept.append(shot)          # a picture wide enough to follow somebody in
@@ -1764,29 +1795,38 @@ def keep_crops_inside_picture(
 
 
 
-def crop_windows(plan: List[Dict[str, Any]], share: float) -> List[Tuple[float, float, float, float]]:
+def crop_windows(plan: List[Dict[str, Any]], share: float, width: int) -> List[Tuple[float, float, float, float]]:
     """The columns each full-height crop of ``plan`` shows: (start, end, left, right), 0-1 of the source width.
 
     ``share`` is the crop's width as a share of the source's. For whoever needs to know what a crop cuts
     (``media.source_captions.cut_intervals``). A tracked face crop moves, so it counts as a little narrower
-    than it is, around where the shot's people are.
+    than it is, around where the shot's people are. A crop that follows people (``path``, pixels of the
+    ``width``-wide source) counts with the columns it shows from beginning to end, if there are any.
     """
     windows = []
     for shot in plan:
         if shot["kind"] not in ("cover", "face") or not 0 < share < 1:
             continue
         centre = min(max(float(shot.get("x", shot.get("fill_x", 0.5))), share / 2), 1 - share / 2)
+        if shot.get("path"):
+            lefts = [left / width for _, left in shot["path"]]
+            if max(lefts) < min(lefts) + share:
+                windows.append((float(shot["start"]), float(shot["end"]), max(lefts), min(lefts) + share))
+            continue
         half = share / 2 - (FACE_CROP_DRIFT if shot["kind"] == "face" else 0.0)
         windows.append((float(shot["start"]), float(shot["end"]), centre - half, centre + half))
     return windows
 
 
 def cover_windows(plan: List[Dict[str, Any]], width: int, crop_w: int) -> List[FitWindow]:
-    """Full-height 9:16 crops (start, end, crop_w, x) for the plan's ``cover`` shots, centred on their ``x``."""
+    """Full-height 9:16 crops (start, end, crop_w, x) for the plan's ``cover`` shots, centred on their ``x``.
+
+    ``x`` is an expression of time where the crop follows the shot's people (``people_path``)."""
     if crop_w >= width:
         return []
     return [
         (shot["start"], shot["end"], crop_w,
+         build_smooth_pan_expression(shot["path"]) if shot.get("path") else
          clamp_even(int(float(shot["x"]) * width - crop_w / 2), 0, width - crop_w))
         for shot in plan if shot["kind"] == "cover"
     ]
@@ -1795,8 +1835,12 @@ def cover_windows(plan: List[Dict[str, Any]], width: int, crop_w: int) -> List[F
 def build_fit_layers(
     fit_intervals: List[Tuple[float, float]],
     windows: Optional[List[FitWindow]] = None,
+    source: Optional[Tuple[int, int]] = None,
 ) -> List[Tuple[str, List[Tuple[float, float]]]]:
-    """Fitted foreground layers as (filter chain, intervals), one per crop size."""
+    """Fitted foreground layers as (filter chain, intervals), one per crop size.
+
+    ``source`` is the picture's width and height, needed where a window moves (``cover_windows``).
+    """
     if not windows:
         return [(FIT_CHAIN, fit_intervals)]
     layers = []
@@ -1810,6 +1854,14 @@ def build_fit_layers(
         for _, end, _, x in reversed(mine[:-1]):
             x_expr = f"if(lt(t\\,{end:.3f})\\,{x}\\,{x_expr})"
         sharpen = f"{UPSCALE_SHARPEN_FILTER}," if crop_w < 1080 else ""
+        if source and any(isinstance(x, str) for _, _, _, x in mine):
+            width, height = source
+            layers.append((
+                f"{precision_crop(width, height, crop_w, height, x_expr)},"
+                f"scale=1080:1920:flags=lanczos,{sharpen}setsar=1",
+                intervals,
+            ))
+            continue
         layers.append((
             f"crop={crop_w}:ih:x='{x_expr}':y=0,scale=1080:-2:flags=lanczos,{sharpen}setsar=1",
             intervals,
@@ -1854,7 +1906,8 @@ def _fit_frame_chain(blur_sigma: int, tag: str = "") -> str:
 
 
 def build_full_frame_filter(
-    blur_sigma: int = 14, fit_windows: Optional[List[FitWindow]] = None
+    blur_sigma: int = 14, fit_windows: Optional[List[FitWindow]] = None,
+    source: Optional[Tuple[int, int]] = None,
 ) -> str:
     """Preserve the complete source on a vertical canvas, without a crop branch.
 
@@ -1871,7 +1924,7 @@ def build_full_frame_filter(
         (start, max(end, 1e6) if i == last else end, crop_w, x)
         for i, (start, end, crop_w, x) in enumerate(fit_windows)
     ]
-    layers = build_fit_layers([(0.0, fit_windows[last][1])], fit_windows)
+    layers = build_fit_layers([(0.0, fit_windows[last][1])], fit_windows, source)
     sources = "".join(f"[ft{i}]" for i in range(len(layers)))
     return (
         f"[0:v]split={1 + len(layers)}[bgsrc]{sources};"
@@ -1886,6 +1939,7 @@ def build_vertical_compositor_filter(
     fit_intervals: List[Tuple[float, float]],
     blur_sigma: int = 14,
     fit_windows: Optional[List[FitWindow]] = None,
+    source: Optional[Tuple[int, int]] = None,
 ) -> str:
     """filter_complex switching between a tracked face crop and a blurred-
     background full-frame fit over time. Produces a labelled [vout] stream.
@@ -1914,7 +1968,7 @@ def build_vertical_compositor_filter(
             f"[bg][face]overlay=0:0:enable='{face_en}'[t1];"
             f"[t1][fit]overlay=(W-w)/2:(H-h)/2:enable='{fit_en}'[vout]"
         )
-    layers = build_fit_layers(fit_intervals, fit_windows)
+    layers = build_fit_layers(fit_intervals, fit_windows, source)
     sources = "".join(f"[ft{i}]" for i in range(len(layers)))
     return (
         f"[0:v]split={2 + len(layers)}[bgsrc][crsrc]{sources};"
@@ -1922,12 +1976,6 @@ def build_vertical_compositor_filter(
         f"[bg][face]overlay=0:0:enable='{face_en}'[t1];"
         + _fit_overlays("[t1]", layers, gated=True)
     )
-
-
-# The faces the plan being made on this thread found (``_describe_vertical_layout``), whichever layout it then
-# chose. ``build_vertical_filter_plan`` reads them to report whether anybody is on screen while the hook title
-# shows; the caption stage looks under the title only then (``video_utils._hook_title_heads``).
-_PLANNED_FACES = threading.local()
 
 
 def _described(
@@ -1977,16 +2025,12 @@ def build_vertical_filter_plan(
     elif clip_duration is not None:
         extra["clip_start"] = clip_start
         extra["clip_duration"] = clip_duration
-    _PLANNED_FACES.samples = None
     described = describe_vertical_layout(
         input_path, width, height, speaker_turns, speaker_words,
         **extra,
     )
     if report is not None:
         report["kind"] = described["kind"]
-        if any(boxes for at, boxes in getattr(_PLANNED_FACES, "samples", None) or () if at <= HOOK_TITLE_SECONDS + 0.5):
-            # Somebody is on screen in the title's seconds: its place is checked against their head.
-            report["faces_at_opening"] = True
         if described.get("foregrounds"):
             report["foregrounds"] = described["foregrounds"]
         if "kenburns_eligible" in described:
@@ -2228,7 +2272,6 @@ def _describe_vertical_layout(
         scene_cuts, track, face_samples, context = exact_scene_cuts(
             input_path, duration, scene_cuts, track, face_samples, context, width=width, **slice_kwargs
         )
-    _PLANNED_FACES.samples = face_samples
     from .screen_text import FrameReader, ocr_available
     from .source_captions import _clip_moment_to_source_time
 
@@ -2248,6 +2291,11 @@ def _describe_vertical_layout(
         build_context_layout_plan(context, scene_cuts, duration, crop_w / width, reader)
         if context else build_layout_plan(track, scene_cuts, duration)
     )
+    if crop_w < width and face_samples:
+        try:
+            plan = follow_people(plan, face_samples, scene_cuts, width, crop_w)
+        except Exception as exc:  # noqa: BLE001 - the plan stands as it is
+            logger.warning("Following the people of wide shots failed (%s); keeping still crops", exc)
     if context and crop_w < width and any(shot["kind"] in ("cover", "face") for shot in plan):
         try:
             small_frames = (
@@ -2258,7 +2306,7 @@ def _describe_vertical_layout(
             plan = keep_crops_inside_picture(plan, small_frames, crop_w / width)
         except Exception as exc:  # noqa: BLE001 - the plan stands as it is
             logger.debug("Inner picture not looked for (%s)", exc)
-    logger.info("Vertical scene layout: %s", plan)
+    logger.info("Vertical scene layout: %s", [{k: v for k, v in shot.items() if k != "path"} for shot in plan])
     try:
         fit_windows = plan_fit_windows(plan, context, width, height) if context else []
     except Exception as exc:
@@ -2298,7 +2346,7 @@ def _describe_vertical_layout(
         for row in result["foregrounds"]:
             if row["kind"] == "face" and face_crop is not None:
                 row["crop"] = face_crop
-        result["crop_windows"] = crop_windows(plan, crop_w / width)
+        result["crop_windows"] = crop_windows(plan, crop_w / width, width)
         return mixed(result)
     # Two people who cannot share a 9:16 crop are not slide or sports content.
     # Call/stage layouts and speaker framing still apply; if both decline, that
@@ -2419,7 +2467,8 @@ def _describe_vertical_layout(
             if fit_windows and len(cover_widths) == 1:
                 cw_val = next(iter(cover_widths))
                 ordered = sorted(fit_windows, key=lambda item: item[0])
-                if len(ordered) == 1 and not scene_cuts and not plan[0].get("inner_picture"):
+                if (len(ordered) == 1 and not scene_cuts and not plan[0].get("inner_picture")
+                        and not plan[0].get("path")):
                     pan = _action_pan(context, width, cw_val)
                     if pan:
                         crop = precision_crop(width, height, cw_val, crop_h, pan)
@@ -2432,15 +2481,18 @@ def _describe_vertical_layout(
                 for _, w_end, _, wx in reversed(ordered[:-1]):
                     x_expr = f"if(lt(t\\,{w_end:.3f})\\,{wx}\\,{x_expr})"
                 sharpen_tail = f",{UPSCALE_SHARPEN_FILTER}" if cw_val < 1080 else ""
+                if any(shot.get("path") for shot in plan):
+                    crop = precision_crop(width, height, cw_val, crop_h, x_expr)
+                    return with_shots(described("crop", f"[0:v]{crop},{VERTICAL_SCALE_CHAIN}[vout]", "complex", None))
                 direct_chain = (
                     f"[0:v]crop={cw_val}:ih:x='{x_expr}':y=0,"
                     f"scale=1080:-2:flags=lanczos,crop=1080:1920{sharpen_tail},setsar=1[vout]"
                 )
                 return with_shots(described("crop", direct_chain, "complex", None))
-            return with_shots(described("crop", build_full_frame_filter(fit_windows=fit_windows), "complex", None))
+            return with_shots(described("crop", build_full_frame_filter(fit_windows=fit_windows, source=(width, height)), "complex", None))
         if covers:
             return with_shots(described(
-                "compositor", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
+                "compositor", build_full_frame_filter(fit_windows=fit_windows, source=(width, height)), "complex", 0.80))
         return with_shots(described("fit", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
 
     # choose_talking_head_layout already refuses cut-heavy clips (more than
@@ -2504,11 +2556,14 @@ def _describe_vertical_layout(
     # the face trajectory actually pans. Real pans still reset at each cut.
     moving = bool(keys and trajectory_has_movement(keys, crop_w))
     static_x = 0
-    if moving:
+    # Faces in a few shots of many: the clip as a whole has no trajectory, but each of those shots has a face.
+    sparse = bool(not keys and scene_cuts and any(x is not None for _, x, _ in track))
+    if moving or sparse:
         x_expr = (
             build_scene_crop_expression(track, scene_cuts, duration, width, crop_w, face_widths)
             if scene_cuts else build_smooth_pan_expression(keys)
         )
+        moving = True
         crop_chain = precision_crop(width, height, crop_w, crop_h, x_expr) + "," + VERTICAL_SCALE_CHAIN
     else:
         if keys:
@@ -2553,7 +2608,7 @@ def _describe_vertical_layout(
     return with_shots(described(
         "compositor",
         build_vertical_compositor_filter(
-            crop_chain, face_intervals, fit_intervals, fit_windows=fit_windows
+            crop_chain, face_intervals, fit_intervals, fit_windows=fit_windows, source=(width, height)
         ),
         "complex",
         bleed_caption(face_samples),
@@ -3137,12 +3192,15 @@ def _render_fx_chain(
     return bool(result.ok)
 
 
-def caption_probe_plan(input_path: Path, output_format: str, vertical_plan=None) -> Tuple[str, str]:
-    """The same composition as the final render, without subtitles or stock footage."""
+def caption_probe_plan(
+    input_path: Path, output_format: str, vertical_plan=None, speaker_plan: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, str]:
+    """The same composition as the final render, without subtitles or stock footage. ``speaker_plan`` is a split or pan
+    plan already made for it."""
     if output_format == "vertical_fit":
         return build_full_frame_filter(), "complex"
     if output_format in {"vertical_split", "vertical_pan"}:
-        plan = detect_speaker_reframe_plan(input_path, output_format)
+        plan = speaker_plan or detect_speaker_reframe_plan(input_path, output_format)
         if plan and plan["mode"] == "split":
             left, right = plan["regions"]["left"], plan["regions"]["right"]
             return (f"[0:v]split=2[a][b];[a]crop={left['tile_w']}:{left['tile_h']}:{left['tile_x']}:{left['tile_y']},scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[top];[b]crop={right['tile_w']}:{right['tile_h']}:{right['tile_x']}:{right['tile_y']},scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[bottom];[top][bottom]vstack,setsar=1[vout]", "complex")

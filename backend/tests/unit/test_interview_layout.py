@@ -544,6 +544,36 @@ def test_a_call_grid_and_a_crowd_fill_the_frame_with_the_people_who_share_one_cr
         assert abs(x + w / 2 - centre) <= 6
 
 
+def test_small_faces_around_two_people_do_not_make_a_crowd():
+    # Portraits on the wall and a camera inset, at places no two panels could hold.
+    wall = [(80.0, 60.0, 70.0, 90.0), (900.0, 40.0, 75.0, 95.0), (1750.0, 820.0, 80.0, 100.0)]
+    faces, context = samples([PAIR_SHOT, (4, 10, [HOST, GUEST, *wall])])
+    result, _ = composed(faces, context, [4], 10)
+    assert [(s["kind"], s["reason"]) for s in result["segments"]] == [("pair", "two_people")] * 2
+
+
+def test_people_a_little_further_away_still_make_a_group():
+    # Two rows at a table: the back row is smaller, and belongs to the shot.
+    back = [(80.0, 60.0, 95.0, 125.0), (1700.0, 60.0, 95.0, 125.0)]
+    faces, context = samples([PAIR_SHOT, (4, 10, [HOST, GUEST, *back])])
+    _, segments = composed(faces, context, [4], 10)
+    assert segments[1].reason != "two_people"
+
+
+def test_a_camera_inset_whose_face_changes_size_is_no_second_person():
+    # The detector sees the small face in the inset, or a large one in the inset and the picture around it.
+    shots = [PAIR_SHOT]
+    for i in range(18):
+        a, b = round(4 + i / FPS, 6), round(4 + (i + 1) / FPS, 6)
+        inset = (1600.0, 150.0, 75.0, 95.0) if i % 5 < 2 else (1560.0, 30.0, 190.0, 240.0)
+        shots.append((a, b, [(860.0, 210.0, 180.0, 225.0), inset]))
+    faces, context = samples(shots)
+    result, segments = composed(faces, context, [4], 10)
+    assert result["segments"][1]["kind"] == "single"
+    # The person is the subject, although the inset's usual box is the larger one.
+    assert abs(segments[1].people[0][0] - 860) < 10
+
+
 def test_a_passer_by_does_not_turn_two_people_into_a_group():
     # The third face shows in half the samples and cannot share a panel: it is left out, not letterboxed.
     stranger = (1700.0, 620.0, 150.0, 190.0)
@@ -624,6 +654,29 @@ def test_b_roll_showing_a_paragraph_keeps_the_whole_frame_only_when_it_reads_as_
     # A picture that does not move, unread: the paragraph is a graphic, shown whole as before.
     still = plan_interview_layout(W, H, 8, [4], faces, [replace(e, motion=0.0) for e in context])
     assert b_roll(still) == ("fit", "graphic") and "gblur" in still["video_filter"]
+
+
+def test_a_portrait_behind_moving_people_is_not_the_subject():
+    # A handheld camera goes from one person at a table to the next. None of them keeps one place for half of the
+    # shot; the portrait on the wall does. The crop goes along with the people.
+    portrait = (300.0, 120.0, 90.0, 120.0)
+    shots = [PAIR_SHOT]
+    for i in range(24):
+        a, b = round(4 + i / FPS, 6), round(4 + (i + 1) / FPS, 6)
+        shots.append((a, b, [portrait, (650.0 + 360 * (i // 8), 420.0, 170.0, 220.0)]))
+    faces, context = samples(shots)
+    result, segments = composed(faces, context, [4], 12)
+    assert (segments[1].kind, segments[1].reason) == ("cover", "people_in_front")
+    path = segments[1].cover_path
+    assert path and path[-1][1] > path[0][1] + 300
+    for t, boxes in faces:
+        if 4 < t and min(abs(t - change) for change in (20 / 3, 28 / 3)) > 0.7:      # whoever is there now
+            left = float(np.interp(t, [k for k, _ in path], [x for _, x in path]))
+            assert left < boxes[1][0] + boxes[1][2] / 2 < left + 606
+    # The portrait alone is what the shot is about.
+    faces, context = samples([PAIR_SHOT, (4, 10, [portrait])])
+    _, segments = composed(faces, context, [4], 10)
+    assert segments[1].reason != "people_in_front"
 
 
 def test_a_small_lone_face_in_live_footage_is_covered_around_it():

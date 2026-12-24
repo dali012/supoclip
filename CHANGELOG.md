@@ -4,12 +4,27 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-23
+
+- **Fixed:** Cancelling your subscription in Settings works again for subscribers whose billing we moved to our new Stripe account. ([#753](https://github.com/FujiwaraChoki/supoclip/pull/753))
+- **Fixed:** Your video link stays in the box when you go to checkout and come back, whether you upgraded or changed your mind. The upgrade button also works again after you press Back. ([#753](https://github.com/FujiwaraChoki/supoclip/pull/753))
+
+## 2026-12-22
+
+- **New:** We're testing a shorter home page. Some visitors can paste a video link at the top and compare the original video with the finished clip before they sign up. ([#752](https://github.com/FujiwaraChoki/supoclip/pull/752))
+
 ## 2026-12-21
 
+- **Fixed:** Vertical clips follow people when the camera moves, instead of resting on a wall or a picture behind them. ([#750](https://github.com/FujiwaraChoki/supoclip/pull/750))
+- **Fixed:** Opening titles stay off people's faces in every clip format, including stacked speakers, close-ups and clips with dynamic edits. ([#746](https://github.com/FujiwaraChoki/supoclip/pull/746))
+- **Fixed:** Vertical clips keep people in frame when they appear only briefly or when the video cuts between two dark shots. ([#749](https://github.com/FujiwaraChoki/supoclip/pull/749))
+- **Fixed:** Captions and titles with dynamic edits now show Tamil, Malayalam, Gujarati, Bengali, Telugu, Hebrew and other scripts that appeared as empty boxes. Hindi words stay whole in animated captions, and Arabic and Hebrew lines start on the right, also in Clip Studio's preview. ([#745](https://github.com/FujiwaraChoki/supoclip/pull/745))
 - **Fixed:** Captions and titles in Hindi, Tamil, Malayalam, Gujarati and other Indian languages now have their vowel signs in the right place, and Arabic and Urdu no longer show as empty boxes. Wide lines in these languages stay inside the frame. ([#743](https://github.com/FujiwaraChoki/supoclip/pull/743))
 - **Fixed:** Captions no longer split a word in two ("WH ERE'S") when the transcript mislabels its language or speaker, or puts a pause inside it. ([#741](https://github.com/FujiwaraChoki/supoclip/pull/741))
 - **Improved:** Clips that switch between speakers or full-frame content skip hidden layers during rendering and cut cleanly between shots. ([#740](https://github.com/FujiwaraChoki/supoclip/pull/740))
 - **Fixed:** Chinese, Japanese and Thai captions no longer have a space between every character, in finished clips, in Clip Studio and in the clip's text. ([#742](https://github.com/FujiwaraChoki/supoclip/pull/742))
+- **Fixed:** Videos that already have captions no longer get a second layer on top. Captions the vertical crop would cut in half are painted out, and yours take their place. ([#748](https://github.com/FujiwaraChoki/supoclip/pull/748))
+- **Fixed:** Vertical clips from videos with their own subtitles no longer show streaks across the bottom of the picture. Only the subtitle lines are painted out, and only while they are on screen. ([#747](https://github.com/FujiwaraChoki/supoclip/pull/747))
 
 ## 2026-12-20
 
