@@ -196,7 +196,7 @@ def _wait_for_port(port: int, seconds: float) -> None:
                 return
         except OSError:
             if time.monotonic() > deadline:
-                raise RuntimeError(f"Database gateway did not open 127.0.0.1:{port}")
+                raise RuntimeError(f"Nothing opened 127.0.0.1:{port}")
             time.sleep(0.2)
 
 
@@ -274,8 +274,12 @@ class _Runner:
         os.environ["MEDIA_STORAGE"] = "s3"
         os.environ.setdefault("TEMP_DIR", SCRATCH)
         Path(os.environ["TEMP_DIR"]).mkdir(parents=True, exist_ok=True)
-        start_gateway()
         start_pot_provider()
+        start_gateway()
+        try:
+            _wait_for_port(BGUTIL_PORT, 20)
+        except RuntimeError:  # Downloads still have their other ways; without the wait the first one had no token.
+            print("The PO token server did not start")
         self._redis = None
         self._lock = None
         self._sweeper = None

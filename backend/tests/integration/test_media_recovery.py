@@ -15,7 +15,7 @@ from src.editor_state import editor_key, get_store
 from src.services.editor_service import prepare_editor, combine_editor
 from tests.fixtures.editor_store import stored_state
 from src.workers.media_cleanup import drain_deletions, reference_index, referenced
-from tests.fixtures.factories import create_user, create_source, create_task
+from tests.fixtures.factories import create_clip, create_user, create_source, create_task
 from tests.integration.test_media_deletion_transactions import media_backend
 
 
@@ -75,6 +75,28 @@ async def test_invalid_migration_upload_is_removed_before_retry(db_session, medi
         assert counts['skipped'] == 1 and counts['sources'] == 0
         assert not media_backend.client.objects
         assert path.exists()
+
+
+async def test_migration_uploads_a_clips_open_studio_session(db_session, media_backend):
+    from scripts.migrate_media_to_s3 import migrate
+    storage = media_backend
+    user = await create_user(db_session)
+    source = await create_source(db_session, source_type='youtube', url='https://www.youtube.com/watch?v=abcdefghijk')
+    task = await create_task(db_session, user_id=user['id'], source_id=source['id'], status='completed')
+    clip = await create_clip(db_session, task_id=task['id'])
+    row = (await db_session.execute(text('SELECT filename FROM generated_clips WHERE id = :id'), {'id': clip['id']})).one()
+    path = Path(storage.config.temp_dir) / 'clips' / row.filename
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'clip')
+    await db_session.execute(text('UPDATE generated_clips SET file_path = :path WHERE id = :id'), {'path': str(path), 'id': clip['id']})
+    await db_session.commit()
+    directory = editor_dir(storage.config.temp_dir, task['id'], clip['id'], row.filename)
+    directory.mkdir(parents=True)
+    (directory / 'clean.mp4').write_bytes(b'clean')
+    counts = await migrate(apply=True, task_id=task['id'])
+    assert counts['clips'] == 1
+    assert storage.client.objects[storage.parse(storage.editor_reference(directory, 'clean.mp4'))] == b'clean'
+    assert path.exists()
 
 
 async def test_analysis_failure_preserves_paid_word_timings(db_session, media_backend, monkeypatch):

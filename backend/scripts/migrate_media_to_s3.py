@@ -67,7 +67,7 @@ async def migrate(apply=False, task_id=None, release_cleanup=None):
                     if apply:
                         directory = editor_dir(storage.config.temp_dir, current_task_id, clip["id"], clip["filename"])
                         if directory.exists():
-                            await run_in_thread(storage.save_editor, directory)
+                            await run_in_thread(storage.publish_editor_media, directory)
                         await ClipRepository.update_clip(db, clip["id"], clip["filename"], str(path),
                             clip["start_time"], clip["end_time"], clip["duration"], clip["text"])
                     counts["clips"] += 1

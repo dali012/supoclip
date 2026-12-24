@@ -186,6 +186,8 @@ fails, and the queue retries it.
   cloud it got. Every render container also runs its own PO token
   server on its loopback (the image sets `YOUTUBE_POT_PROVIDER_URL`), and falls
   back to the stored [cookie profiles](./youtube-download.md#cookie-profiles).
+  Copy `YOUTUBE_DATA_API_KEY` to the Modal secret too: a `GOOGLE_API_KEY` made for
+  Gemini is usually refused there, and titles then depend on the bot check.
   If downloads still ask to sign in, set `YOUTUBE_PROXY_URL` (a residential
   proxy) or the Apify provider in the Modal secret.
 - **Cold starts.** A container that has to start adds roughly 10 to 60 seconds
