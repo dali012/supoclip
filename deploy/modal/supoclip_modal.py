@@ -196,11 +196,12 @@ def start_gateway() -> None:
     binary = shutil.which("stunnel") or shutil.which("stunnel4")
     if not binary:
         raise RuntimeError("stunnel is not installed in the image")
+    # The server names route a gateway that shares port 443 with the web proxy; a gateway on its own ports ignores them.
     routes = [
         ("redis", int(_env("SUPOCLIP_GATEWAY_LOCAL_REDIS_PORT", "6379")),
-         int(_env("SUPOCLIP_GATEWAY_REDIS_PORT", "16379"))),
+         int(_env("SUPOCLIP_GATEWAY_REDIS_PORT", "443")), "redis.supoclip-gateway.internal"),
         ("postgres", int(_env("SUPOCLIP_GATEWAY_LOCAL_POSTGRES_PORT", "5432")),
-         int(_env("SUPOCLIP_GATEWAY_POSTGRES_PORT", "15432"))),
+         int(_env("SUPOCLIP_GATEWAY_POSTGRES_PORT", "443")), "postgres.supoclip-gateway.internal"),
     ]
     directory = Path("/tmp/stunnel")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -218,12 +219,15 @@ def start_gateway() -> None:
         "socket = l:TCP_NODELAY=1",
         "socket = r:TCP_NODELAY=1",
     ]
-    for name, local_port, remote_port in routes:
-        lines += ["", f"[{name}]", "client = yes", f"accept = 127.0.0.1:{local_port}", f"connect = {host}:{remote_port}"]
+    for name, local_port, remote_port, server_name in routes:
+        lines += [
+            "", f"[{name}]", "client = yes", f"accept = 127.0.0.1:{local_port}",
+            f"connect = {host}:{remote_port}", f"sni = {server_name}",
+        ]
     config = directory / "stunnel.conf"
     config.write_text("\n".join(lines) + "\n")
     subprocess.Popen([binary, str(config)])
-    for _, local_port, _ in routes:
+    for _, local_port, _, _ in routes:
         _wait_for_port(local_port, 15)
 
 

@@ -46,9 +46,11 @@ Code: `backend/src/render_offload.py` (application side),
 
 Modal's addresses change, so the databases can't be limited to them by
 firewall. The `modal-gateway` service in `docker-compose.yml` is stunnel with a
-pre-shared key (TLS 1.2 PSK): it publishes Redis on 16379 and PostgreSQL on
-15432, and only completes a handshake with a client that holds
-`MODAL_GATEWAY_PSK`. Every Modal container runs the matching stunnel client and
+pre-shared key (TLS 1.2 PSK): it only completes a handshake with a client that
+holds `MODAL_GATEWAY_PSK`. Behind Traefik, as on Coolify, it needs no port of its
+own: Traefik passes connections on 443 for `redis.supoclip-gateway.internal` and
+`postgres.supoclip-gateway.internal` (TLS server names, not DNS records) through
+to it without decrypting them. Every Modal container runs the matching stunnel client and
 sees Redis and PostgreSQL on its own loopback (`127.0.0.1:6379` and
 `127.0.0.1:5432`). The databases' own passwords still apply behind it.
 
@@ -145,8 +147,12 @@ BACKEND_CPU_ONLY=true
 EDGE_LISTEN_MODEL=
 ```
 
-Open TCP 16379 and 15432 in the VPS firewall (and in the provider's firewall,
-if any). Do not publish 6379 or 5432 themselves.
+`SUPOCLIP_GATEWAY_HOST` in the Modal secret must be a name that points straight
+at the VPS; a CDN proxy in between does not pass this traffic on.
+
+Without Traefik, set `MODAL_GATEWAY_BIND=0.0.0.0`, open TCP 16379 and 15432 in the
+firewall, and use those ports in the Modal secret. Do not publish 6379 or 5432
+themselves.
 
 Deploy Modal before switching `RENDER_BACKEND`: a job that finds no dispatcher
 fails, and the queue retries it.

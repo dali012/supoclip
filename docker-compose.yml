@@ -528,8 +528,10 @@ services:
     restart: unless-stopped
 
   # TLS gateway for Modal render containers to reach Redis and PostgreSQL
-  # (docs/modal-render.md). Closed (idle) until MODAL_GATEWAY_PSK is set; then
-  # it publishes the two ports below, which only accept clients holding the key.
+  # (docs/modal-render.md). Closed (idle) until MODAL_GATEWAY_PSK is set; then it
+  # only accepts clients holding the key. Behind Traefik (Coolify) it shares port
+  # 443, routed by TLS server name and passed through still encrypted. Without
+  # Traefik, publish its two ports with MODAL_GATEWAY_BIND=0.0.0.0.
   modal-gateway:
     build:
       context: ./deploy/modal/gateway
@@ -538,8 +540,20 @@ services:
     environment:
       MODAL_GATEWAY_PSK: "${MODAL_GATEWAY_PSK:-}"
     ports:
-      - "${MODAL_GATEWAY_REDIS_PORT:-16379}:16379"
-      - "${MODAL_GATEWAY_POSTGRES_PORT:-15432}:15432"
+      - "${MODAL_GATEWAY_BIND:-127.0.0.1}:${MODAL_GATEWAY_REDIS_PORT:-16379}:16379"
+      - "${MODAL_GATEWAY_BIND:-127.0.0.1}:${MODAL_GATEWAY_POSTGRES_PORT:-15432}:15432"
+    labels:
+      - traefik.enable=true
+      - traefik.tcp.routers.supoclip-gateway-redis.rule=HostSNI(`redis.supoclip-gateway.internal`)
+      - traefik.tcp.routers.supoclip-gateway-redis.entrypoints=https
+      - traefik.tcp.routers.supoclip-gateway-redis.tls.passthrough=true
+      - traefik.tcp.routers.supoclip-gateway-redis.service=supoclip-gateway-redis
+      - traefik.tcp.services.supoclip-gateway-redis.loadbalancer.server.port=16379
+      - traefik.tcp.routers.supoclip-gateway-postgres.rule=HostSNI(`postgres.supoclip-gateway.internal`)
+      - traefik.tcp.routers.supoclip-gateway-postgres.entrypoints=https
+      - traefik.tcp.routers.supoclip-gateway-postgres.tls.passthrough=true
+      - traefik.tcp.routers.supoclip-gateway-postgres.service=supoclip-gateway-postgres
+      - traefik.tcp.services.supoclip-gateway-postgres.loadbalancer.server.port=15432
     depends_on:
       redis:
         condition: service_healthy
