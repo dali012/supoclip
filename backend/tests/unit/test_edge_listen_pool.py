@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -276,4 +277,22 @@ def test_default_auto_mode_snaps_misaligned_and_run_on_edges_acoustically_withou
     assert edge_listen._use_whisper_for_edges() is False
 
 
+def test_a_boundary_already_in_silence_is_not_moved_into_the_first_word(monkeypatch, tmp_path):
+    """"This bridge": the deeper dip is the closure of the "b", and cutting there lost "This"."""
+    from src.media.sentence_bounds import QUIET_HOP_SECONDS as hop
 
+    words = [SimpleNamespace(text="there.", start=1.5, end=1.98), SimpleNamespace(text="This", start=2.0, end=2.16),
+             SimpleNamespace(text="bridge", start=2.18, end=2.5)]
+
+    def levels(at_boundary):
+        read_from, found = 1.65, []
+        for index in range(int(0.7 / hop)):
+            t = read_from + index * hop
+            found.append(at_boundary if abs(t - 2.0) < 0.03 else -60.0 if abs(t - 2.09) < 0.02 else -15.0)
+        return found, read_from
+
+    monkeypatch.setattr(edge_listen, "_levels_around", lambda *_args: levels(-45.0))
+    assert edge_listen._acoustic_edge_snap(tmp_path / "v.mp4", words, 1, "before", 2.0) == {}
+    # Speech right across the written boundary: the dip is still taken.
+    monkeypatch.setattr(edge_listen, "_levels_around", lambda *_args: levels(-15.0))
+    assert edge_listen._acoustic_edge_snap(tmp_path / "v.mp4", words, 1, "before", 2.0) != {}

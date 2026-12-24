@@ -14,7 +14,7 @@ By default it talks to the **official hosted SupoClip API** at
 | Tool | Auth | Description |
 |------|:----:|-------------|
 | `supoclip_health` | – | API status + how this server is configured |
-| `supoclip_list_caption_templates` | – | Available caption styles (default, hormozi, mrbeast, …; animated ones too when dynamic edits are on) |
+| `supoclip_list_caption_templates` | – | Available caption styles (default, punch, hormozi, mrbeast, …; animated ones too when dynamic edits are on) |
 | `supoclip_list_transitions` | – | Available transition effects |
 | `supoclip_broll_status` | – | Whether B-roll overlays are configured |
 | `supoclip_list_fonts` | ✓ | Subtitle fonts available to your account |
@@ -337,7 +337,7 @@ Based on SupoClip. [Original repository](https://github.com/FujiwaraChoki/supocl
 
 ### Clip length
 
-`supoclip_create_clip_task` accepts `clip_length`: `auto` (default, 15–60s),
+`supoclip_create_clip_task` accepts `clip_length`: `auto` (default, up to 110s, usually 55–90s),
 `short` (15–30s), `medium` (30–60s), or `long` (1–2 min). This controls the
 selection range and rendering limit. Removing pauses and filler words can
 shorten the finished clips. For a series it sets each part's length (auto

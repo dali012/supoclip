@@ -39,6 +39,13 @@ from .common import (
     hook_title_window,
     logger,
 )
+from .caption_drawings import (
+    WEAK_EMOJI_WORDS,
+    emoji_drawable,
+    emoji_events,
+    layout_title_card,
+    title_card_events,
+)
 from .ffmpeg import (
     rendered_ranges_duration,
     run_ffmpeg_command,
@@ -121,6 +128,43 @@ def split_caption_chunk(
             key=lambda index: (max(width(start, index), width(index, end)), -index),
         )
         return split(start, cut) + split(cut, end)
+
+    return split(0, len(widths)) if widths else []
+
+
+# Captions on two rows (template ``two_rows``), in font sizes unless said otherwise.
+TWO_ROW_PITCH = 0.98
+TWO_ROW_FROM_WIDTH = 0.6         # of the frame: a wider line goes on two rows
+CENTRED_BASELINE = 0.29          # half of ascent minus descent: how far a centred line's baseline is under its centre
+EMOJI_BELOW_SIZE = 1.3
+EMOJI_BELOW_MIN_SECONDS = 0.8
+
+
+def caption_block_height(font_px: int, template: Dict[str, Any]) -> int:
+    """Height the captions are placed with: one row, or two for a template that uses them."""
+    return int(font_px * 1.5) + (round(font_px * TWO_ROW_PITCH) if template.get("two_rows") else 0)
+
+
+def split_two_row_chunk(
+    widths: List[float], gaps: Sequence[float], max_width: float, one_row_width: float, active_scale: float = 1.0
+) -> List[Tuple[int, Optional[int], int, float]]:
+    """Caption lines of at most two rows from one chunk: ``(start, second row's first word or None, end, scale)``.
+
+    Every width leaves room for the row's widest word at ``active_scale``. A chunk too wide for two rows becomes
+    two lines; one or two words too wide for the frame are scaled down.
+    """
+    def width(start: int, end: int) -> float:
+        return sum(widths[start:end]) + sum(gaps[start:end - 1]) + max(widths[start:end]) * (active_scale - 1)
+
+    def split(start: int, end: int) -> List[Tuple[int, Optional[int], int, float]]:
+        whole = width(start, end)
+        if end - start == 1 or whole <= one_row_width:
+            return [(start, None, end, min(1.0, max_width / whole) if whole > 0 else 1.0)]
+        cut = min(range(start + 1, end), key=lambda at: (max(width(start, at), width(at, end)), -at))
+        widest = max(width(start, cut), width(cut, end))
+        if widest > max_width and end - start > 2:
+            return split(start, cut) + split(cut, end)
+        return [(start, cut, end, min(1.0, max_width / widest))]
 
     return split(0, len(widths)) if widths else []
 
@@ -507,6 +551,7 @@ def build_hook_title_ass(
     placed: Optional[Dict[str, Any]] = None,
     caption_bands: Sequence[Tuple[float, float]] = (),
     seams: Sequence[float] = (),
+    font_family: Optional[str] = None,
 ) -> Tuple[str, List[str]]:
     """Build the (style_line, dialogue_events) for a burned-in hook title.
 
@@ -532,6 +577,10 @@ def build_hook_title_ass(
     ``heavy`` is the title of a Dynamic edits clip rendered without the drawing
     stage (fx-core draws the real one, a white card): heavy white type about
     6 % of the width tall with a black outline and a soft shadow, never a box.
+
+    A template with ``title_card`` draws dark text on a white rounded card
+    instead (``caption_drawings``), measured with ``font_family``; every
+    placement rule here applies to the card.
 
     ``center_y`` centres the title on that output fraction instead (the seam of
     a stacked interview two-shot); ``position_y`` anchors its bottom edge.
@@ -604,6 +653,16 @@ def build_hook_title_ass(
         f"1,0,0,0,100,100,0,0,{border_style},{outline_px},{shadow_px},8,60,60,{margin_v},1"
     )
 
+    card = None
+    if template.get("title_card") and not heavy:
+        card = layout_title_card(
+            title_text, video_width, lambda px: caption_text_measurer(font_family or font_name, px),
+            float(editor_style.get("scale", 1)) if editor_style is not None else 1.0)
+        style_line = (
+            f"Style: Hook,{font_name},{card.font_px},&H00101010,&H000000FF,&H00000000,&H00000000,"
+            f"1,0,0,0,100,100,0,0,1,0,0,8,0,0,0,1"
+        )
+
     # Accent power words / numbers in the template highlight colour.
     direction = ass_text_direction(title_text)
     rendered_lines: List[str] = []
@@ -633,6 +692,8 @@ def build_hook_title_ass(
         pad = outline_px + shadow_px
         block_width = (min(usable_width, min(longest, max_chars) * hook_px * TITLE_CHAR_EM) + 2 * pad) / video_width
         block_height = (len(lines) * hook_px * HOOK_TITLE_LINE_HEIGHT + 2 * pad) / video_height
+        if card is not None:
+            block_width, block_height = card.width / video_width, card.height / video_height
         if shared_row_top is not None:
             beneath_top = title_above_row(
                 heads, row_top=shared_row_top, block_width=block_width, block_height=block_height,
@@ -674,6 +735,25 @@ def build_hook_title_ass(
     span = max(0.001, end - start)
     fade_in, fade_out = min(.16, span / 3), min(.24, span / 3)
     entrance = f"\\fad({round(fade_in * 1000)},{round(fade_out * 1000)})"
+    if card is not None:
+        card_x, half = video_width / 2, card.height * title_scale / 2
+        if beneath_top is not None:
+            card_y = video_height * beneath_top + half
+        elif editor_style is not None:
+            card_x = video_width * (0.5 + float(editor_style.get("x", 0)))
+            unscaled = card.height / max(0.01, float(editor_style.get("scale", 1)))
+            card_y = margin_v + unscaled / 2 + video_height * float(editor_style.get("y", 0))
+        elif center_y is not None:
+            card_y = video_height * center_y
+        elif position_y is not None:
+            card_y = video_height * position_y - half
+        else:
+            card_y = margin_v + half
+        if time_map is not None:
+            start, end = time_map(start), time_map(end)
+        return style_line, title_card_events(
+            card, [ass_text_direction(line) + escape_ass_text(line) for line in card.lines], round(card_x), card_y,
+            ass_timestamp(start), ass_timestamp(end), entrance, title_scale)
     if beneath_top is not None:
         entrance += f"\\an8\\pos({video_width // 2},{round(video_height * beneath_top)})"
         if title_scale != 1.0:
@@ -1039,7 +1119,11 @@ def build_assemblyai_ass_subtitles(
         if position_y_override is not None
         else float(template.get("position_y", 0.80))
     )
-    est_text_height = int(font_px * 1.5)
+    two_rows = bool(template.get("two_rows")) and not wrap_lines
+    active_scale = float(template.get("active_scale") or 1.0) if two_rows else 1.0
+    emphasis_when_spoken = bool(template.get("emphasis_when_spoken"))
+    row_pitch = round(font_px * TWO_ROW_PITCH)
+    est_text_height = int(font_px * 1.5) + (row_pitch if two_rows else 0)
     y_pos = (
         int(center_y_override)
         if center_y_override is not None
@@ -1110,6 +1194,7 @@ def build_assemblyai_ass_subtitles(
                 0.94 if position_y_override is not None and position_y_override < .4 else None),
             editor_style=hook_editor_style,
             heavy=hook_heavy,
+            **({"font_family": effective_font_family} if template.get("title_card") else {}),
             **({"time_map": time_map} if time_map is not None else {}),
             center_y=hook_center_y,
         )
@@ -1152,6 +1237,20 @@ def build_assemblyai_ass_subtitles(
         if normalize_token(str(word.get("text", ""))) in requested_highlights
     )
 
+    # Drawn beneath the line, so it needs no colour font. The word it stands for is a key word.
+    emoji_below: Dict[int, str] = {}
+    if template.get("emoji_below") and two_rows and avoid_band is None:
+        picturable = [
+            {"text": ""} if normalize_token(str(word.get("text", ""))) in WEAK_EMOJI_WORDS else word
+            for word in relevant_words
+        ]
+        found, _ = annotate_caption_words(
+            picturable, caption_cues, enable_emphasis=False, max_emojis=max(3, round(output_duration / 7)),
+            min_word_gap=8, repeat_gap=40)
+        emoji_below = {index: emoji for index, emoji in found.items() if emoji_drawable(emoji)}
+        if emphasis_indices is None:
+            emphasis_idx.update(emoji_below)
+
     max_words = max(1, int(template.get("max_words_per_line", 4) or 4))
     chunk_size = max_words
 
@@ -1182,6 +1281,7 @@ def build_assemblyai_ass_subtitles(
     separators = [separator(index) for index in range(len(relevant_words))]
     gap_widths = [space_width if gap else 0.0 for gap in separators]
     chunk_spans: List[Tuple[int, int, float]] = []
+    second_row: Dict[int, int] = {}      # first word of a line -> first word of its second row
     if caption_placements and not natural_lines:
         # Studio saves one placement per fixed group. Split its display at long gaps
         # but keep each original boundary so later groups never inherit the wrong position.
@@ -1197,6 +1297,14 @@ def build_assemblyai_ass_subtitles(
             continue
         widths = word_widths[chunk_start:chunk_stop]
         gaps = gap_widths[chunk_start:chunk_stop]
+        if two_rows:
+            for start, row_at, end, scale in split_two_row_chunk(
+                widths, gaps, available_width, video_width * TWO_ROW_FROM_WIDTH, active_scale
+            ):
+                chunk_spans.append((chunk_start + start, chunk_start + end, scale))
+                if row_at is not None:
+                    second_row[chunk_start + start] = chunk_start + row_at
+            continue
         for start, end in split_caption_chunk(widths, gaps, available_width):
             line_width = sum(widths[start:end]) + sum(gaps[start:end - 1])
             scale = min(1.0, available_width / line_width) if line_width > 0 else 1.0
@@ -1248,15 +1356,21 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     # advance width, which reflows the centre-anchored line and makes the whole
     # caption visibly vibrate as each word pops. The "pop" lives as a one-shot
     # line entrance instead (see below).
-    def active_span(disp: str) -> str:
-        tags = f"{font_tag}\\c{highlight}"
+    def active_span(disp: str, global_idx: int) -> str:
+        key_word = emphasis_when_spoken and global_idx in emphasis_idx
+        tags = f"{font_tag}\\c{emphasis_color if key_word else highlight}"
+        if active_scale != 1.0:
+            tags += f"\\fs{round(font_px * active_scale)}"
         if word_box:
             tags += f"\\3c{box_color}\\bord{box_bord}\\shad0"
         return f"{{{tags}}}{disp}"
 
     def idle_span(global_idx: int, disp: str) -> str:
-        color = emphasis_color if (enable_emphasis and global_idx in emphasis_idx) else primary
+        key_word = enable_emphasis and global_idx in emphasis_idx and not emphasis_when_spoken
+        color = emphasis_color if key_word else primary
         tags = f"{font_tag}\\c{color}"
+        if active_scale != 1.0:
+            tags += f"\\fs{font_px}"
         if word_box:
             tags += f"\\3c{outline}\\bord{outline_px}\\shad{shadow_px}"
         return f"{{{tags}}}{disp}"
@@ -1294,6 +1408,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         prefix = line_prefix(chunk_scale)
         entrance_tags = line_entrance(chunk_scale)
         direction = ass_text_direction(" ".join(str(word.get("text", "")) for word in chunk))
+        line_y = y_pos
         outline_px, shadow_px, box_bord = original_geometry
         placement = (caption_placements[chunk_start // chunk_size]
                      if caption_placements and chunk_start // chunk_size < len(caption_placements) else None)
@@ -1303,6 +1418,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 if (line_start >= max(row_start - CAPTION_ROW_EDGE_SECONDS, rows_from)
                         and float(chunk[-1]["end"]) <= row_end + CAPTION_ROW_EDGE_SECONDS):
                     prefix = line_prefix(chunk_scale, int(row_y))
+                    line_y = int(row_y)
                     break
         if placement is not None:
             px = placement["font_px"]
@@ -1328,7 +1444,36 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 for local_j, other in enumerate(chunk):
                     gj = indices[local_j]
                     disp = render_text(gj, other)
-                    parts.append(active_span(disp) if local_j == local_i else idle_span(gj, disp))
+                    parts.append(active_span(disp, gj) if local_j == local_i else idle_span(gj, disp))
+                if two_rows:
+                    entrance = f"{{{entrance_tags}}}" if (entrance_tags and local_i == 0) else ""
+                    cut = second_row.get(chunk_start, chunk_stop) - chunk_start
+                    rows = [(0, cut), (cut, len(chunk))] if cut < len(chunk) else [(0, len(chunk))]
+                    for row_index, (a, b) in enumerate(rows):
+                        row_y = line_y + (row_index - (len(rows) - 1) / 2) * row_pitch
+                        if a <= local_i < b:
+                            # A larger word in it lowers a centred row's baseline by this much.
+                            row_y -= (active_scale - 1) * font_px * CENTRED_BASELINE * chunk_scale
+                        events.append(
+                            f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,"
+                            f"{line_prefix(chunk_scale, round(row_y))}{entrance}{direction}"
+                            f"{joined(indices[a:b], parts[a:b])}"
+                        )
+                    emoji = emoji_below.get(indices[local_i])
+                    if emoji:
+                        shown_from = float(word["start"])
+                        shown_until = max(chunk_end, shown_from + EMOJI_BELOW_MIN_SECONDS)
+                        if chunk_stop < len(relevant_words) and chunk_stop in jump_breaks:
+                            shown_until = chunk_end
+                        shown_until = min(shown_until, max(output_duration, shown_from + 0.05))
+                        if time_map is not None:
+                            shown_from, shown_until = time_map(shown_from), time_map(shown_until)
+                        emoji_px = round(font_px * EMOJI_BELOW_SIZE)
+                        last_row = line_y + (len(rows) - 1) / 2 * row_pitch
+                        events.extend(emoji_events(
+                            emoji, x_pos, round(last_row + font_px * 0.6 + emoji_px / 2), emoji_px,
+                            ass_timestamp(shown_from), ass_timestamp(shown_until)))
+                    continue
                 line = joined(indices, parts)
                 # Entrance only on the first word's event so it plays once, not
                 # once per word.

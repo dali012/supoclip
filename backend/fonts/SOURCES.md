@@ -58,3 +58,10 @@ wdth=100, opsz=36, slnt=0` with fontTools `varLib.instancer`, renamed to family
 "TikTok Sans" / style "Bold". libass renders a variable font's default instance,
 so captions need the static file to get real bold TikTok Sans.
 Source: https://fonts.google.com/specimen/TikTok+Sans (OFL).
+
+## Montserrat Black (static)
+
+`Montserrat-Black.ttf` is a static instance of `Montserrat-Variable-wght.ttf`
+pinned at `wght=900` with fontTools `varLib.instancer`, renamed to family
+"Montserrat Black", for the same reason. Used by the `punch` caption template.
+Source: https://fonts.google.com/specimen/Montserrat (OFL).

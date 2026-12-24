@@ -138,6 +138,34 @@
       "word_box_color": null,
       "word_pop": false
     },
+    "punch": {
+      "active_scale": 1.12,
+      "animation": "karaoke",
+      "background": false,
+      "background_color": null,
+      "description": "Heavy two-row captions, a bigger green active word, yellow key words and a white title card",
+      "emoji": false,
+      "emoji_below": true,
+      "emphasis_color": "#FFF000",
+      "emphasis_when_spoken": true,
+      "font_color": "#FFFFFF",
+      "font_family": "Montserrat-Black",
+      "font_size": 50,
+      "glow": false,
+      "highlight_color": "#04F827",
+      "max_words_per_line": 4,
+      "name": "Punch",
+      "position_y": 0.86,
+      "shadow": true,
+      "stroke_color": "#000000",
+      "stroke_width": 4,
+      "title_card": true,
+      "two_rows": true,
+      "uppercase": true,
+      "word_box": false,
+      "word_box_color": null,
+      "word_pop": true
+    },
     "tiktok": {
       "animation": "karaoke",
       "background": false,
@@ -169,7 +197,8 @@
     "minimal",
     "tiktok",
     "neon",
-    "podcast"
+    "podcast",
+    "punch"
   ],
   "GET /caption-templates": {
     "templates": [
@@ -242,6 +271,16 @@
         "highlight_color": "#FFB800",
         "id": "podcast",
         "name": "Podcast"
+      },
+      {
+        "animation": "karaoke",
+        "description": "Heavy two-row captions, a bigger green active word, yellow key words and a white title card",
+        "font_color": "#FFFFFF",
+        "font_family": "Montserrat-Black",
+        "font_size": 50,
+        "highlight_color": "#04F827",
+        "id": "punch",
+        "name": "Punch"
       }
     ]
   },
@@ -383,6 +422,34 @@
     "word_box_color": null,
     "word_pop": false
   },
+  "get_template:punch": {
+    "active_scale": 1.12,
+    "animation": "karaoke",
+    "background": false,
+    "background_color": null,
+    "description": "Heavy two-row captions, a bigger green active word, yellow key words and a white title card",
+    "emoji": false,
+    "emoji_below": true,
+    "emphasis_color": "#FFF000",
+    "emphasis_when_spoken": true,
+    "font_color": "#FFFFFF",
+    "font_family": "Montserrat-Black",
+    "font_size": 50,
+    "glow": false,
+    "highlight_color": "#04F827",
+    "max_words_per_line": 4,
+    "name": "Punch",
+    "position_y": 0.86,
+    "shadow": true,
+    "stroke_color": "#000000",
+    "stroke_width": 4,
+    "title_card": true,
+    "two_rows": true,
+    "uppercase": true,
+    "word_box": false,
+    "word_box_color": null,
+    "word_pop": true
+  },
   "get_template:tiktok": {
     "animation": "karaoke",
     "background": false,
@@ -499,6 +566,16 @@
       "highlight_color": "#FFB800",
       "id": "podcast",
       "name": "Podcast"
+    },
+    {
+      "animation": "karaoke",
+      "description": "Heavy two-row captions, a bigger green active word, yellow key words and a white title card",
+      "font_color": "#FFFFFF",
+      "font_family": "Montserrat-Black",
+      "font_size": 50,
+      "highlight_color": "#04F827",
+      "id": "punch",
+      "name": "Punch"
     }
   ]
 }

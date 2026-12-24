@@ -3,7 +3,8 @@
     "TikTokSans-Regular",
     "TikTokSans-Bold",
     "Poppins-ExtraBold",
-    "THEBOLDFONT"
+    "THEBOLDFONT",
+    "Montserrat-Black"
   ],
   "SETTINGS": {
     "audio.muted": "true or false",

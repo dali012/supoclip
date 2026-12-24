@@ -768,6 +768,8 @@ RUN_ON_GAP_SECONDS = 0.2           # words closer than this run together: there 
 RUN_ON_HEARD_GAP_SECONDS = 0.25    # ... and the recogniser hears them close together too
 RUN_ON_MIN_SECONDS = 0.05          # the heard boundary must differ this much from the transcript's to be taken
 RUN_ON_MAX_SECONDS = 0.3
+BOUNDARY_QUIET_REACH_SECONDS = 0.02   # looked at around the transcript's own boundary between two words
+BOUNDARY_QUIET_DB = 24.0          # this far under the speech, that boundary is silence and is left alone
 
 
 def run_on_boundary(
@@ -967,6 +969,15 @@ def _acoustic_edge_snap(
         gap = float(words[later].start) - float(words[earlier].end)
         if gap < RUN_ON_GAP_SECONDS:
             written = float(words[earlier].end) if closing else float(words[later].start)
+            # The transcript already puts the boundary in silence: a deeper dip further off is the closure
+            # inside the next word pair ("This | bridge"), and moving there would cut a word off.
+            near = levels_list[
+                max(0, int((min(float(words[earlier].end), written) - BOUNDARY_QUIET_REACH_SECONDS - read_from)
+                           / QUIET_HOP_SECONDS)):
+                int((max(float(words[later].start), written) + BOUNDARY_QUIET_REACH_SECONDS - read_from)
+                    / QUIET_HOP_SECONDS) + 1]
+            if near and min(near) <= loud - BOUNDARY_QUIET_DB:
+                return {}
             lo_t = max(float(words[earlier].start) + 0.03, written - 0.18)
             hi_t = min(float(words[later].end) - 0.03, written + 0.18)
             if hi_t > lo_t + QUIET_HOP_SECONDS:

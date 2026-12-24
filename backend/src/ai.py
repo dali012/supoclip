@@ -26,7 +26,7 @@ from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from .config import Config, get_config
-from .clip_duration import clip_duration
+from .clip_duration import ClipDuration, clip_duration
 from .runtime_settings import apply_settings_to_process_env
 from .spoken_passages import Passage, SpeechMap, build_speech_map
 from .workflows.language import SENTENCE_END_RE, title_script_mismatch
@@ -34,11 +34,12 @@ from .workflows.prompts import TITLE_LANGUAGE_RULE, instructions_block
 
 logger = logging.getLogger(__name__)
 
-IDEAL_CLIP_MIN_SECONDS = 25
-IDEAL_CLIP_MAX_SECONDS = 50
-MIN_ACCEPTED_CLIP_SECONDS = 15
-MAX_ACCEPTED_CLIP_SECONDS = 60
-TRANSCRIPT_ANALYSIS_CACHE_VERSION = "windowed-rerank-v7"
+_AUTO_LENGTH = clip_duration("auto")
+IDEAL_CLIP_MIN_SECONDS = _AUTO_LENGTH.ideal_minimum
+IDEAL_CLIP_MAX_SECONDS = _AUTO_LENGTH.ideal_maximum
+MIN_ACCEPTED_CLIP_SECONDS = _AUTO_LENGTH.minimum
+MAX_ACCEPTED_CLIP_SECONDS = _AUTO_LENGTH.maximum
+TRANSCRIPT_ANALYSIS_CACHE_VERSION = "windowed-rerank-v8"
 TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS = 3
 TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS = 600
 # Long transcripts are analysed in overlapping windows so every part of the
@@ -125,6 +126,22 @@ def short_source_speech_bounds(
     if start < end <= math.ceil(source_duration):
         return start, end
     return None
+
+
+# Presets that ask for a minute or so are for whole stories; the short ones keep to the single moment.
+WHOLE_STORY_MIN_SECONDS = 45
+
+
+def _whole_story_guidance(bounds: ClipDuration) -> str:
+    """Prompt line telling the model to keep a moment's setup and examples, for the longer presets."""
+    if bounds.ideal_minimum < WHOLE_STORY_MIN_SECONDS:
+        return ""
+    return (
+        "- Clip the whole stretch about one idea, not just its best line: open where the speaker raises it "
+        "(the claim, the question, the scene), keep the examples and comparisons that build it, and close on the "
+        "conclusion. While the speaker is still on the same idea and it stays interesting, keep going up to "
+        f"{bounds.maximum} seconds. Go shorter only when the idea is complete sooner; never pad with a new topic.\n"
+    )
 
 
 def _snap_bounds_to_transcript_lines(
@@ -376,7 +393,7 @@ SELECTION & BOUNDARIES:
 - Lower hook_score when an opening still depends on missing context.
 
 HOOK TITLES ("hook_title"):
-- 3-9 words, grounded in the clip, sentence case (never Title Case), plain text (no quotes/hashtags/emojis), exact spoken number signs (90%, $40k); reframe as a headline rather than copying the first words verbatim.
+- 3-9 words, grounded in the clip, sentence case (never Title Case, never all lower case: capital first letter, names and acronyms as usual, GTA not gta), plain text (no quotes/hashtags/emojis), exact spoken number signs (90%, $40k); reframe as a headline rather than copying the first words verbatim.
 - {title_language_rule} Check every hook_title against its own spoken lines before returning it; ignore the language of instructions, examples, and performance history.
 
 COLD-OPEN HOOK ("hook_start_time"/"hook_end_time"):
@@ -1064,7 +1081,7 @@ def build_transcript_analysis_prompt(
     )
     selection_guidance = f"""- Most selected clips should be {bounds.ideal_minimum}-{bounds.ideal_maximum} seconds.
 - Every clip must contain a full setup and payoff within {bounds.minimum}-{bounds.maximum} seconds.
-- If a strong moment is shorter than {bounds.ideal_minimum} seconds, first try expanding to nearby contiguous transcript lines that add useful context.
+{_whole_story_guidance(bounds)}- If a strong moment is shorter than {bounds.ideal_minimum} seconds, first try expanding to nearby contiguous transcript lines that add useful context.
 - Skip weak standalone picks: intros, sponsor reads, CTAs, contextless quotes, repeated points, vague setup, and answer fragments that require prior context.
 - Before returning a segment, ask whether a viewer would understand and care without seeing the rest of the source video."""
     if short_speech_bounds is not None and window is None:
@@ -1226,6 +1243,36 @@ def sentence_case_title(title: str, source_text: Optional[str] = None) -> str:
     return " ".join(out)
 
 
+def restore_spoken_capitals(title: str, source_text: str) -> str:
+    """Give a title the capitals it lost: "the truth about gta 6" becomes "The truth about GTA 6".
+
+    A lower case word takes the capitals the transcript writes it with, when the transcript never writes it in
+    lower case (GTA, NPCs, iPhone, a name in the middle of a sentence), and the first letter becomes a capital.
+    """
+    if not title or title == title.upper():
+        return title
+    lower = set(re.findall(r"\b[a-zß-ÿ][\w'’-]*", source_text))
+    written: Dict[str, str] = {}
+    for found in re.finditer(r"[^\W\d_][\w'’-]*", source_text):
+        word = found.group()
+        inside = any(letter.isupper() for letter in word[1:])
+        # A capital first letter alone only counts in mid-sentence.
+        named = word[0].isupper() and re.search(r"[\w,;:'\"”’)]\s$", source_text[:found.start()][-2:])
+        if (inside and len(word) > 1) or named:
+            written.setdefault(word.lower(), word)
+    words = []
+    for word in title.split():
+        core = _WORD_EDGE.sub("", word)
+        spoken = written.get(core)
+        words.append(word.replace(core, spoken, 1) if core and spoken and core not in lower else word)
+    title = " ".join(words)
+    # Not after a number: "90% of guests" opens with its figure.
+    first = re.search(r"\w", title)
+    if first and first.group().isalpha() and title[first.start():].split()[0] == title[first.start():].split()[0].lower():
+        title = title[:first.start()] + title[first.start()].upper() + title[first.start() + 1:]
+    return title
+
+
 def sanitize_hook_title(raw: Optional[str], source_text: Optional[str] = None) -> Optional[str]:
     """Normalize an AI-provided hook title for on-screen rendering.
 
@@ -1247,6 +1294,7 @@ def sanitize_hook_title(raw: Optional[str], source_text: Optional[str] = None) -
         return None
     if source_text is not None:
         title = sentence_case_title(restore_number_signs(title, source_text), source_text)
+        title = restore_spoken_capitals(title, source_text)
 
     words = title.split()
     if len(words) > HOOK_TITLE_MAX_WORDS:

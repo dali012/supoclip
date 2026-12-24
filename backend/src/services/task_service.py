@@ -977,12 +977,24 @@ class TaskService(ClipEditingMixin):
 
             inflight: Dict[int, asyncio.Task] = {}
             next_launch = 0
+            rendering = 0
+            # With two encoders or more, a free one takes the next clip even while an earlier clip is still
+            # rendering: clips are saved in order, so the finished ones wait and the encoder must not.
+            refill_on_finish = False
+
+            def _render_finished(finished: asyncio.Task) -> None:
+                nonlocal rendering
+                rendering -= 1
+                if refill_on_finish and not finished.cancelled() and finished.exception() is None:
+                    _fill_render_window()
 
             def _fill_render_window(limit: int = clip_concurrency) -> None:
-                nonlocal next_launch
-                while len(inflight) < limit and next_launch < len(pending_segments):
+                nonlocal next_launch, rendering
+                while rendering < limit and next_launch < len(pending_segments):
                     seg_idx, seg_obj = pending_segments[next_launch]
                     inflight[seg_idx] = asyncio.create_task(_render_segment(seg_idx, seg_obj))
+                    rendering += 1
+                    inflight[seg_idx].add_done_callback(_render_finished)
                     next_launch += 1
 
             try:
@@ -1007,6 +1019,7 @@ class TaskService(ClipEditingMixin):
                             _fill_render_window(1)
                             await asyncio.wait([inflight[i]], timeout=1.0)
                         _fill_render_window()
+                        refill_on_finish = clip_concurrency > 1
                         render_task = inflight.pop(i)
                         clip_info = await render_task
                     else:
@@ -1136,6 +1149,7 @@ class TaskService(ClipEditingMixin):
             finally:
                 # A single prefetched render can still be writing when the
                 # preceding save fails. Drain it so cleanup gets the file path.
+                refill_on_finish = False
                 if clip_concurrency > 1:
                     for leftover in inflight.values():
                         if not leftover.done():

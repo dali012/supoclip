@@ -94,7 +94,7 @@ async def test_trim_clip_uses_persisted_source_ranges(isolated_clip_edits, monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("clip_length,cap", [(None, 60), ("short", 60), ("long", 120)])
+@pytest.mark.parametrize("clip_length,cap", [(None, 110), ("short", 60), ("long", 120)])
 async def test_regenerate_all_clips_reuses_persisted_source_ranges(isolated_clip_edits, monkeypatch, tmp_path, clip_length, cap):
     source_path = tmp_path / "source.mp4"
     source_path.write_bytes(b"source")

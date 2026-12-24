@@ -61,6 +61,7 @@ const CLASSIC_EXTRAS: Readonly<Record<string, { stroke?: string; box?: string; b
   tiktok: { stroke: "#000000" },
   neon: { stroke: "#002A6B", glow: true },
   podcast: { stroke: "#1A1A1A", background: "#1A1A1ACC" },
+  punch: { stroke: "#000000", uppercase: true },
 };
 
 /** Same enlargement as the animated tiles: a classic size is in px of a 560-wide frame. */

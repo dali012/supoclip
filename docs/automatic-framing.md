@@ -341,3 +341,10 @@ face pass; missing context evidence retains the existing reaction fallback.
 
 After rebasing onto the reaction/speaker-layout changes on main, all 944 backend
 unit tests passed. The focused context/reaction/render suite passed all 55 tests.
+
+## Wide shots: `WIDE_SHOT_FRAMING`
+
+By default every shot of footage fills the 9:16 frame. With `WIDE_SHOT_FRAMING=mix` a shot of scenery or gameplay
+(hardly a face, no single moving subject the crop could follow, at least 2.5 s long) is planned as `fit` with the
+reason `wide_view`: about 75 % of the width on a blurred background. Two such shots never follow each other, so a run of
+them alternates with the full-height crop. The plan is stored with the clip, and the studio opens on the same framing.

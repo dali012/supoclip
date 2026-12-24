@@ -185,7 +185,7 @@ def initial_caption_style(
     reproduce the generation renderer's pixel maths at that size.
     """
     from ..caption_templates import get_template
-    from ..media.captions import get_safe_vertical_position, get_scaled_font_size
+    from ..media.captions import caption_block_height, get_safe_vertical_position, get_scaled_font_size
 
     template = get_template(task.get("caption_template") or "default")
     font = task.get("font_family") or template["font_family"]
@@ -197,7 +197,8 @@ def initial_caption_style(
     accent = template.get("highlight_color") or "#FACC15"
     position_y = caption_settings.get("position_y") or template.get("position_y") or 0.78
     # Generation centres the text at this pixel row; the editor stores it as a fraction.
-    center_px = round(height * float(position_y)) if caption_settings.get("position_is_center") else get_safe_vertical_position(height, int(font_px * 1.5), float(position_y))
+    center_px = round(height * float(position_y)) if caption_settings.get("position_is_center") else get_safe_vertical_position(
+        height, caption_block_height(font_px, template), float(position_y))
     return {
         "enabled": enabled,
         "font": font,
@@ -729,6 +730,11 @@ def _caption_looks(fx_ids: tuple[str, ...] = ()) -> dict:
             "glow": bool(template.get("glow")),
             "backgroundColor": template.get("background_color"),
         }
+        # Only the templates that have them, so the others' looks stay as they were.
+        if template.get("title_card"):
+            looks[template_id]["titleCard"] = True
+        if template.get("emphasis_when_spoken"):
+            looks[template_id]["emphasisWhenSpoken"] = True
         if template_id in fx_ids:
             looks[template_id].update(fx=True, fxStyle=template_id)
     return looks

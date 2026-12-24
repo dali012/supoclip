@@ -103,6 +103,8 @@ interface CaptionTemplate {
 
 const FRAMING_IDS = OUTPUT_FORMATS;
 
+/** Style of a project whose maker never picked one. */
+const DEFAULT_CAPTION_TEMPLATE = "punch";
 const COLOR_SWATCHES = ["#FFFFFF", "#000000", "#FFD700", "#FF6B6B", "#4ECDC4", "#45B7D1"];
 
 type PartCount = "auto" | number;
@@ -206,7 +208,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const [isUploadingFont, setIsUploadingFont] = useState(false);
   const fontUploadInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [captionTemplate, setCaptionTemplate] = useState("default");
+  const [captionTemplate, setCaptionTemplate] = useState(DEFAULT_CAPTION_TEMPLATE);
   // Dynamic edits: offered only when the server says the flag is on for this user (`enabled === true`).
   const editStylesInfo = useEditStylesInfo(Boolean(session?.user?.id));
   const fxEnabled = editStylesInfo?.enabled === true;
@@ -497,7 +499,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
       if (value !== undefined) setter((current) => (Object.is(current, untouched) ? value : current));
     };
     unlessChanged(setWorkflow, initialWorkflow.current, saved.workflow);
-    unlessChanged(setCaptionTemplate, "default", saved.captionTemplate);
+    unlessChanged(setCaptionTemplate, DEFAULT_CAPTION_TEMPLATE, saved.captionTemplate);
     unlessChanged(setAddSubtitles, true, saved.addSubtitles);
     unlessChanged<OutputFormat>(setOutputFormat, "vertical", saved.outputFormat);
     unlessChanged(setIncludeBroll, false, saved.includeBroll);
@@ -516,7 +518,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     setFontFamily(null);
     setFontSize(null);
     setFontColor(null);
-    setCaptionTemplate("default");
+    setCaptionTemplate(DEFAULT_CAPTION_TEMPLATE);
     setAddSubtitles(true);
     setOutputFormat("vertical");
     setIncludeBroll(false);

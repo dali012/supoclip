@@ -45,5 +45,5 @@ it("treats a missing template as Default and reports picks", () => {
 it("lists the session's classic looks and never an animated one among them", () => {
   const look = { animation: "karaoke", wordPop: true, wordBox: false, wordBoxColor: null, highlightColor: "#ff0", emphasisColor: null, strokeColor: null, strokeWidth: 0, shadow: false, glow: false, backgroundColor: null } as const;
   expect(classicTemplates({ podcast: look, default: look, slam: { ...look, fx: true, fxStyle: "slam" } })).toEqual(["default", "podcast"]);
-  expect(classicTemplates(undefined)).toHaveLength(7);
+  expect(classicTemplates(undefined)).toHaveLength(8);
 });

@@ -46,7 +46,7 @@ EXPECTED = PINS / "expected"
 WRITE = os.environ.get("LEGACY_PINS_WRITE") == "1"
 CAPTURE_HINT = "Intended legacy change? Re-capture with scripts/fx/capture_legacy_pins.py --accept."
 
-LEGACY_TEMPLATES = ("default", "hormozi", "mrbeast", "minimal", "tiktok", "neon", "podcast")
+LEGACY_TEMPLATES = ("default", "hormozi", "mrbeast", "minimal", "tiktok", "neon", "podcast", "punch")
 # Two ranges in source order (default crossfade), and the same ranges with planned offsets.
 RANGES = [(9.9, 19.2), (20.9, 28.9)]
 OFFSETS = [0.0, 9.26]

@@ -288,7 +288,7 @@ How to read the lines:
 - A note under a clip is a measured fact about its title. A title that prints a later line word for word is rewritten so that it points at that line without printing it.
 
 A rewritten title:
-- 3-9 words, sentence case, plain text (no quotes, hashtags or emojis), numbers exactly as spoken.
+- 3-9 words, sentence case with a capital first letter and names and acronyms as usual, plain text (no quotes, hashtags or emojis), numbers exactly as spoken.
 - Stays as close to the old title as the lines allow: correct the part that is wrong and keep what is specific and true. Never trade a specific title for a general one.
 - {title_language_rule}
 

@@ -95,6 +95,22 @@
       1920
     ]
   },
+  "punch|square": {
+    "dialogue_lines": 19,
+    "sha256": "eff853df4dcb8ae473eebb4b20374e8e4d757a5f1526bc79903e4a937fc7dfb6",
+    "size": [
+      1080,
+      1080
+    ]
+  },
+  "punch|vertical": {
+    "dialogue_lines": 19,
+    "sha256": "517db30ed3071f1518acefb8118b72dde5d66648427f481c203bd67782e24060",
+    "size": [
+      1080,
+      1920
+    ]
+  },
   "tiktok|square": {
     "dialogue_lines": 17,
     "sha256": "8d361707c2a7ecd4261053101df604448a0ce2cf2ac4dba071b9ebee946f7a1e",

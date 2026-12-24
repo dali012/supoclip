@@ -46,8 +46,10 @@ from .face_detection import open_haar_cascade, open_yunet_detector
 from .scene_context import (
     ContextAnalyzer,
     SceneEvidence,
+    WIDE_VIEW_REASON,
     build_context_layout_plan,
     context_scene_cuts,
+    wide_shots_mixed,
 )
 from .ffmpeg import (
     render_layout_spans,
@@ -2288,7 +2290,8 @@ def _describe_vertical_layout(
     )
     reader = FrameReader(input_path, time_mapper=time_mapper) if ocr_available() else None
     plan = (
-        build_context_layout_plan(context, scene_cuts, duration, crop_w / width, reader)
+        build_context_layout_plan(context, scene_cuts, duration, crop_w / width, reader,
+                                  wide_shots=wide_shots_mixed())
         if context else build_layout_plan(track, scene_cuts, duration)
     )
     if crop_w < width and face_samples:
@@ -2386,7 +2389,7 @@ def _describe_vertical_layout(
     reaction = choose_reaction_layout(
         input_path, width, height, duration, face_samples, scene_cuts,
         # Only what the scene plan read as content keeps the whole source frame in the source panel.
-        content=[(s["start"], s["end"]) for s in plan if s["kind"] == "fit"],
+        content=[(s["start"], s["end"]) for s in plan if s["kind"] == "fit" and s.get("reason") != WIDE_VIEW_REASON],
         **reaction_slice_kw,
     )
     if reaction:

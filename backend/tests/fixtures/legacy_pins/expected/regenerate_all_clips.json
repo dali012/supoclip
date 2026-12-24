@@ -68,7 +68,7 @@
       ],
       "kwargs": {
         "include_broll": true,
-        "max_clip_seconds": 60,
+        "max_clip_seconds": 110,
         "max_short_side": null
       }
     }

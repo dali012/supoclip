@@ -111,7 +111,7 @@ utils/               → Thread pool helpers for blocking operations (async_help
 
 1. **Input** → YouTube URL (yt-dlp) or uploaded file
 2. **Transcription** → AssemblyAI word-level timestamps (cached as `.transcript_cache.json`)
-3. **AI Analysis** → Pydantic AI selects viral segments (15-60s each) with virality scoring. Transcripts over 15 min are analysed in 12-min windows (2-min overlap, 3 concurrent), deduplicated, then reranked together in one comparative call (`RERANK_LLM`, default `LLM`); final count scales ~1 clip per 5 min, capped by `MAX_CLIPS` (default 10)
+3. **AI Analysis** → Pydantic AI selects viral segments (15-110s on Auto, ideally 55-90: `clip_duration.py`) with virality scoring. Transcripts over 15 min are analysed in 12-min windows (2-min overlap, 3 concurrent), deduplicated, then reranked together in one comparative call (`RERANK_LLM`, default `LLM`); final count scales ~1 clip per 5 min, capped by `MAX_CLIPS` (default 10)
 4. **Clip Generation** → ffmpeg filter graphs (`media/reframing.py`, `media/ffmpeg.py`) render 9:16 clips with:
    - Sentence edges: the analysis' whole-second labels become a first and a last sentence unit
      (`media/sentence_bounds.py`, on `workflows/units.py`), so a highlight opens on a sentence that stands
@@ -125,13 +125,15 @@ utils/               → Thread pool helpers for blocking operations (async_help
    - Fill-first 9:16 framing (`media/scene_context.py`, `docs/automatic-framing.md`): every shot fills the
      frame (face crop, or a full-height cover crop); the whole 16:9 picture on blur (`fit`) is only for content
      the local OCR confirms (`media/screen_text.py`: a page or a card, Latin script), never a default
+     (`WIDE_SHOT_FRAMING=mix`: faceless wide shots alternate between a 4:3 view on blur and the crop)
    - Word-synced subtitles from AssemblyAI. Text the source burns in is read first (`media/source_captions.py`):
      ours are left off when the source already captions the speech and shows it whole, the source's lines are
      painted out when the crop cuts them, and otherwise ours move clear of its band
    - Custom fonts (TTF files in `backend/fonts/`)
    - Optional transition effects (`backend/transitions/`)
    - Optional B-roll overlays (Pexels API)
-   - Caption templates with animation styles
+   - Caption templates with animation styles. `punch` (the create screen's default) shows two rows, a larger
+     active word, drawn emoji (`media/caption_drawings.py`: libass has no colour glyphs) and a white title card
    - Optional dynamic edits (see below): FX clips render through `media/fx_chain.py`
 5. **Storage** → Clips to `{TEMP_DIR}/clips/`, metadata to PostgreSQL
 
@@ -402,6 +404,7 @@ QUEUED_TASK_TIMEOUT_SECONDS=180      # Fail-safe for stuck tasks
 CLIP_EDGE_REVIEW=true                # One small model call per clip checks its first/last sentence (false: rules only)
 CLIP_EDGE_LLM=                       # Model for that call (default: Claude Sonnet 5.5 with ANTHROPIC_API_KEY, else RERANK_LLM/LLM)
 CLIP_EDGE_LISTEN=auto                # Bundled Whisper checks word times at each cut: auto (model on disk) | on | off
+WIDE_SHOT_FRAMING=fill               # mix: every other faceless wide shot is shown about 4:3 on blur
 CLIP_EDGE_LISTEN_MODEL=small         # Whisper model for that check; the image bakes this one in (build arg EDGE_LISTEN_MODEL)
 UPLOAD_COPY_WAIT_SECONDS=1800        # Worker on another machine: wait for an upload to reach the bucket
 RENDER_BACKEND=local                 # local | modal: heavy jobs run in Modal containers (docs/modal-render.md)
