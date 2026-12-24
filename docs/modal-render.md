@@ -179,8 +179,8 @@ fails, and the queue retries it.
   like any datacenter, and it judges them by cloud. In a test on 2026-12-24 every
   Google Cloud container could download without an account, and no AWS or Azure
   one could, whatever the client or PO token. Modal picks the cloud, but the region
-  decides which one is likely: `us-central` was Google Cloud 7 times in 8, `eu`
-  mostly Azure. Set `SUPOCLIP_MODAL_RENDER_REGION=us-central` when deploying to move
+  decides which one is likely: `us-central` was Google Cloud 11 times in 19, `eu`
+  2 in 13. The rest need a cookie profile or a proxy. Set `SUPOCLIP_MODAL_RENDER_REGION=us-central` when deploying to move
   only the renderers (a narrow region costs 1.75x Modal's base price, a broad one
   1.15x). Modal can change this; the container's `MODAL_CLOUD_PROVIDER` tells which
   cloud it got. Every render container also runs its own PO token
