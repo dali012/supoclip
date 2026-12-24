@@ -934,3 +934,17 @@ CREATE TABLE IF NOT EXISTS maintenance_windows (
     CONSTRAINT maintenance_windows_ends_after_start CHECK (ends_at > starts_at)
 );
 CREATE INDEX IF NOT EXISTS maintenance_windows_is_published_ends_at_idx ON maintenance_windows (is_published, ends_at);
+
+CREATE TABLE IF NOT EXISTS youtube_cookie_profiles (
+    name VARCHAR(40) PRIMARY KEY,
+    position INTEGER NOT NULL DEFAULT 0,
+    cookies_encrypted TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    signed_out BOOLEAN NOT NULL DEFAULT false,
+    retry_after TIMESTAMP WITH TIME ZONE,
+    last_error VARCHAR(500),
+    last_used_at TIMESTAMP WITH TIME ZONE,
+    refreshed_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

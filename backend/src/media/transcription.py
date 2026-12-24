@@ -786,11 +786,7 @@ def transcribe_with_youtube_captions(video_url: str) -> Optional[str]:
     Only valid for YouTube-sourced videos. Returns plain text without word-level
     timestamps, so subtitle generation is not supported on this path.
     """
-    try:
-        import yt_dlp
-    except ImportError:
-        logger.error("yt-dlp is required for YouTube caption extraction")
-        return None
+    from ..youtube_cookies import run_direct
 
     video_id = None
     match = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", video_url)
@@ -816,8 +812,7 @@ def transcribe_with_youtube_captions(video_url: str) -> Optional[str]:
             "skip_download": True,
             "outtmpl": str(temp_dir / video_id),
         }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([video_url])
+        run_direct(ydl_opts, lambda ydl: ydl.download([video_url]))
 
         if subs_path.exists():
             text = subs_path.read_text(encoding="utf-8")

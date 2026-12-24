@@ -7,6 +7,7 @@ __pycache__
 logs/
 temp/
 .env
+.venv/
 *.m4a
 frontend/e2e/.seed.json
 frontend/playwright-report/
@@ -25,3 +26,6 @@ docs/youtube-provider-registry*.json
 
 # Local agent checkouts
 .claude/worktrees/
+
+# Browser cookie exports: never commit
+*cookies*.txt

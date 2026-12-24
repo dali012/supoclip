@@ -172,6 +172,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/workers/host_jobs.py` | Which video jobs run on which machine (Redis); read by the render autoscaler (`deploy/autoscaler/`, `docs/autoscaling.md`) |
 | `src/render_offload.py`, `src/remote_jobs.py` | `RENDER_BACKEND=modal`: media jobs and the API's clip edits run on Modal (`deploy/modal/`, `docs/modal-render.md`); call ids kept in Redis so a retry reattaches |
 | `src/workers/healthcheck.py` | Compose health check of the workers; reads the ARQ heartbeat without importing the worker |
+| `src/youtube_cookies.py` | YouTube accounts (encrypted cookies) a direct yt-dlp download falls back to, in order; renewed on use and by cron |
 | `src/workers/media_cleanup.py` | Deletion outbox, orphan sweeps, per-machine scratch cleanup |
 | `src/editor_state.py` | Clip studio sessions, drafts and export/combine jobs in PostgreSQL |
 | `src/local_volume.py` | Id of the disk behind `TEMP_DIR`; tags rows that name a local path |

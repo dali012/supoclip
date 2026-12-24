@@ -50,6 +50,7 @@ JOB_POOLS: dict[str, str] = {
     "export_clip_preset": LIGHT_POOL,
     "apply_editor_export": LIGHT_POOL,
     "task_service_edit": LIGHT_POOL,
+    "refresh_youtube_cookies": LIGHT_POOL,
 }
 
 # TaskService methods the API may run on Modal (``run_clip_edit``). Each one

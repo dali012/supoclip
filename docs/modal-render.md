@@ -176,10 +176,18 @@ fails, and the queue retries it.
   the VPS disk. They still play, but a Modal container cannot open them, so
   editing or re-rendering them fails. New projects are entirely in the bucket.
 - **YouTube downloads** now come from Modal's addresses, which YouTube treats
-  like any datacenter. If downloads ask to sign in, set `YOUTUBE_PROXY_URL` (a
-  residential proxy) or the Apify provider in the Modal secret. The `bgutil`
-  helper on the VPS is not reachable from Modal; leave
-  `YOUTUBE_POT_PROVIDER_URL` empty there.
+  like any datacenter, and it judges them by cloud. In a test on 2026-12-24 every
+  Google Cloud container could download without an account, and no AWS or Azure
+  one could, whatever the client or PO token. Modal picks the cloud, but the region
+  decides which one is likely: `us-central` was Google Cloud 7 times in 8, `eu`
+  mostly Azure. Set `SUPOCLIP_MODAL_RENDER_REGION=us-central` when deploying to move
+  only the renderers (a narrow region costs 1.75x Modal's base price, a broad one
+  1.15x). Modal can change this; the container's `MODAL_CLOUD_PROVIDER` tells which
+  cloud it got. Every render container also runs its own PO token
+  server on its loopback (the image sets `YOUTUBE_POT_PROVIDER_URL`), and falls
+  back to the stored [cookie profiles](./youtube-download.md#cookie-profiles).
+  If downloads still ask to sign in, set `YOUTUBE_PROXY_URL` (a residential
+  proxy) or the Apify provider in the Modal secret.
 - **Cold starts.** A container that has to start adds roughly 10 to 60 seconds
   before a job begins. Keep one light container warm
   (`SUPOCLIP_MODAL_LIGHT_MIN=1`) if trims and caption edits should answer

@@ -44,6 +44,7 @@ def registry() -> dict[str, Job]:
     from .services.editor_service import apply_editor_export, combine_editor, export_editor, prepare_editor
     from .services.fx_clip_jobs import fx_clip_job
     from .workers.tasks import render_video_task
+    from .youtube_cookies import refresh_youtube_cookies
 
     return {
         "render_video_task": render_video_task,
@@ -55,6 +56,7 @@ def registry() -> dict[str, Job]:
         "fx_clip_job": fx_clip_job,
         "export_clip_preset": export_clip_preset,
         "task_service_edit": task_service_edit,
+        "refresh_youtube_cookies": refresh_youtube_cookies,
     }
 
 

@@ -32,6 +32,7 @@ from .youtube_proxy import (
     extract_video_info,
     YouTubeDownloadError,
     YouTubeGeoRestrictedError,
+    is_bot_check_error,
     is_geo_restricted_error,
     log_youtube_attempt,
     proxy_configured,
@@ -39,6 +40,7 @@ from .youtube_proxy import (
     redact_secrets,
     video_format_selector,
 )
+from .youtube_cookies import direct_params, run_direct
 from .rapidapi_youtube_downloader import download_video_via_rapidapi
 
 logger = logging.getLogger(__name__)
@@ -90,20 +92,10 @@ class YouTubeDownloader:
             "quiet": True,
             "no_warnings": False,  # Show warnings but not info
             "ignoreerrors": False,
-            # Enhanced headers to avoid 403 errors
-            "http_headers": {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-                "Accept-Language": "en-US,en;q=0.9",
-                "Accept-Encoding": "gzip, deflate",
-                "Connection": "keep-alive",
-            },
+            # No browser headers of our own: yt-dlp sends the ones that match each player client.
             # Metadata extraction
             "extract_flat": False,
             "writeinfojson": False,
-            # Additional bypass options
-            "nocheckcertificate": True,
-            "prefer_insecure": False,
             "age_limit": None,
         }
 
@@ -120,13 +112,6 @@ def _build_info_options(task_id: Optional[str] = None) -> Dict[str, Any]:
         # which has no duration and can take minutes to walk.
         "noplaylist": True,
         "socket_timeout": 30,
-        "http_headers": {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9",
-            "Connection": "keep-alive",
-        },
-        "nocheckcertificate": True,
     }
     if proxy_configured():
         # Metadata must leave through the same proxy as the media, or YouTube
@@ -135,6 +120,8 @@ def _build_info_options(task_id: Optional[str] = None) -> Dict[str, Any]:
         ydl_opts.update(base_proxy_params(task_id))
         ydl_opts["skip_download"] = True
         ydl_opts["quiet"] = True
+    else:
+        ydl_opts.update(direct_params())
     return ydl_opts
 
 
@@ -351,8 +338,7 @@ def _fetch_video_info_with_ytdlp(
             ydl_opts["_youtube_deadline"] = deadline
             info = extract_video_info(url, ydl_opts)
         else:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=False)
+            info = run_direct(ydl_opts, lambda ydl: ydl.extract_info(url, download=False))
 
     return {
         "id": info.get("id"),
@@ -658,8 +644,7 @@ def _download_youtube_video_with_ytdlp(
                 video_id, int(quality) if quality else None
             )
 
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([url])
+            run_direct(ydl_opts, lambda ydl: ydl.download([url]))
 
             logger.info(f"Searching for downloaded file: {video_id}.*")
             downloaded_files = [
@@ -698,6 +683,9 @@ def _download_youtube_video_with_ytdlp(
                 raise YouTubeGeoRestrictedError() from e
             last_error = str(e)
             logger.warning("Download attempt %s failed: %s", attempt + 1, e)
+            if is_bot_check_error(e):
+                # Anonymous and every account were refused. Asking again seconds later only looks more like a bot.
+                break
             if attempt < max_retries - 1:
                 wait_time = 2**attempt
                 logger.info(f"Retrying in {wait_time} seconds...")

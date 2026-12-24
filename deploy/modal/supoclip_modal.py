@@ -37,6 +37,8 @@ Deploy-time settings (environment of the machine running ``modal deploy``):
     SUPOCLIP_MODAL_WHISPER_GPU      GPU type of the Whisper fallback (default L4)
     SUPOCLIP_MODAL_IDLE_SECONDS     how long an idle container stays up (default 120)
     SUPOCLIP_MODAL_REGION           optional region, e.g. eu or us-east (close to the VPS)
+    SUPOCLIP_MODAL_RENDER_REGION    region of the renderers only (default: the one above). They download from
+                                    YouTube, which blocks some clouds' addresses: docs/modal-render.md
     SUPOCLIP_MODAL_WHISPER_MODELS   Whisper models baked into the image (default "small turbo":
                                     small checks word times at each cut, turbo is the transcription fallback)
 """
@@ -84,11 +86,16 @@ LIGHT_MIN = int(_env("SUPOCLIP_MODAL_LIGHT_MIN", "0"))
 WHISPER_GPU = _env("SUPOCLIP_MODAL_WHISPER_GPU", "L4")
 IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_IDLE_SECONDS", "120"))
 REGION = (os.environ.get("SUPOCLIP_MODAL_REGION") or "").strip()
+RENDER_REGION = (os.environ.get("SUPOCLIP_MODAL_RENDER_REGION") or "").strip() or REGION
 WHISPER_MODELS = [m for m in _env("SUPOCLIP_MODAL_WHISPER_MODELS", "small turbo").replace(",", " ").split() if m]
 
 # Longer than the video worker's 3 h job timeout: the worker gives up first.
 JOB_TIMEOUT_SECONDS = 4 * 3600
 DENO_VERSION = "2.9.8"  # Same pin as backend/Dockerfile.
+# The PO token server for yt-dlp. Same version as the bgutil-ytdlp-pot-provider plugin in backend/pyproject.toml.
+BGUTIL_VERSION = "2.0.2"
+BGUTIL_SERVER = "/opt/bgutil/server"
+BGUTIL_PORT = 4416
 SCRATCH = "/tmp/supoclip"
 
 # What backend/Dockerfile installs, plus stunnel for the database gateway.
@@ -97,6 +104,7 @@ APT_PACKAGES = [
     "tesseract-ocr",
     "tesseract-ocr-eng",
     "curl",
+    "git",
     "unzip",
     "fonts-noto-core",
     "fonts-noto-cjk",
@@ -119,6 +127,11 @@ render_image = (
         "DENO_DIR": "/root/.deno",
         "PATH": "/root/.deno/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     })
+    .run_commands(
+        f"git clone --quiet --depth 1 --branch {BGUTIL_VERSION}"
+        " https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil",
+        f"cd {BGUTIL_SERVER} && deno install --allow-scripts=npm:canvas --frozen",
+    )
     .pip_install("uv")
     # The backend's locked dependencies with CUDA torch, installed into the
     # image's Python (the one Modal runs), not a virtualenv.
@@ -145,6 +158,7 @@ render_image = (
         "FX_LIBRARY_DIR": "/app/fx_library",
         "FFMPEG_VIDEO_ENCODER": "libx264",
         "EMBED_CRON_WORKER": "0",
+        "YOUTUBE_POT_PROVIDER_URL": f"http://127.0.0.1:{BGUTIL_PORT}",
         # AssemblyAI (or Soniox) first; when it fails, the Whisper class below.
         "TRANSCRIPTION_FALLBACK": "whisper",
         "WHISPER_MODEL_SIZE": "turbo",
@@ -169,6 +183,7 @@ dispatch_image = modal.Image.debian_slim(python_version="3.11").pip_install("fas
 app = modal.App(APP_NAME)
 
 _region = {"region": REGION} if REGION else {}
+_render_region = {"region": RENDER_REGION} if RENDER_REGION else {}
 
 
 # --- Database gateway ---------------------------------------------------------
@@ -236,6 +251,18 @@ def start_gateway() -> None:
         _wait_for_port(local_port, 15)
 
 
+def start_pot_provider() -> None:
+    """The PO token server yt-dlp asks, on this container's loopback only (it has no authentication)."""
+    subprocess.Popen(
+        ["deno", "run", "--allow-env", "--allow-net", "--allow-ffi=.", "--allow-read=.", "../src/main.ts",
+         "--port", str(BGUTIL_PORT)],
+        cwd=f"{BGUTIL_SERVER}/node_modules",
+        # It needs nothing from the job's environment, which holds every credential.
+        env={name: os.environ[name] for name in ("PATH", "HOME", "DENO_DIR") if name in os.environ},
+        stdout=subprocess.DEVNULL,
+    )
+
+
 # --- Renderers ------------------------------------------------------------------
 
 class _Runner:
@@ -248,6 +275,7 @@ class _Runner:
         os.environ.setdefault("TEMP_DIR", SCRATCH)
         Path(os.environ["TEMP_DIR"]).mkdir(parents=True, exist_ok=True)
         start_gateway()
+        start_pot_provider()
         self._redis = None
         self._lock = None
         self._sweeper = None
@@ -284,7 +312,7 @@ class _Runner:
     min_containers=HEAVY_MIN,
     max_containers=HEAVY_MAX,
     retries=0,  # The video queue retries, with its own try count.
-    **_region,
+    **_render_region,
 )
 class HeavyRenderer(_Runner):
     @modal.enter()
@@ -306,7 +334,7 @@ class HeavyRenderer(_Runner):
     min_containers=LIGHT_MIN,
     max_containers=LIGHT_MAX,
     retries=0,
-    **_region,
+    **_render_region,
 )
 @modal.concurrent(max_inputs=4)
 class LightRenderer(_Runner):

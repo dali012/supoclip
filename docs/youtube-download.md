@@ -188,6 +188,32 @@ cd backend && uv pip install bgutil-ytdlp-pot-provider
 
 Deno is already installed in the backend image. yt-dlp uses it for YouTube's player challenge when the binary is on `PATH`.
 
+Without a proxy, a token provider also makes yt-dlp ask the `mweb` client next to its defaults, which is what the yt-dlp wiki recommends with a PO token. It does not unblock an address YouTube refuses outright: those need a proxy, another cloud or a cookie profile. On Modal every render container runs its own token server, so nothing needs to be set there.
+
+## Cookie profiles
+
+When YouTube refuses the anonymous request of a direct (no proxy) download, yt-dlp tries again signed in with a stored account, then with the next one. A video that is private, removed or blocked in a country never costs an account a request.
+
+**Use throwaway Google accounts.** YouTube can suspend an account that downloads a lot.
+
+1. Open a private/incognito window, sign in, open `https://www.youtube.com/robots.txt` in that same tab, and export the `youtube.com` cookies in Netscape format. Close the window right away and do not use that session again: a browser that keeps using it rotates the cookies and invalidates the export.
+2. Store the file. The lowest position is tried first; the next one is its fallback.
+
+```bash
+docker compose exec -T backend .venv/bin/python -m src.youtube_cookies import main < cookies.txt
+docker compose exec -T backend .venv/bin/python -m src.youtube_cookies import backup --position 1 < cookies2.txt
+docker compose exec -T backend .venv/bin/python -m src.youtube_cookies status
+```
+
+Each profile must be a different Google account: the import refuses a session another profile already holds.
+
+Then delete the files. Cookies are a login: the `youtube_cookie_profiles` table keeps them encrypted with `APP_SETTINGS_ENCRYPTION_KEY`, which must be the same on every machine that downloads. Only YouTube and Google cookies are kept.
+
+- **Renewal.** Every download saves the cookies YouTube sent back, and the cron worker's `scheduled_cookie_refresh` opens YouTube with each account every six hours, on the machine that downloads.
+- **One place.** With `RENDER_BACKEND=modal` only the Modal containers use the accounts, never the host itself.
+- **Refused account.** It rests for six hours, and the next one is used.
+- **Signed out.** Nothing can renew a session Google ended. The profile is skipped, `status` shows `signed_out`, and the log has an error; import a new export under the same name.
+
 ## Keeping yt-dlp current
 
 YouTube's player changes often. The backend image force-reinstalls yt-dlp at build time. Rebuild the backend and worker after a breakage:

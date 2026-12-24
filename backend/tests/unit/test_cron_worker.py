@@ -18,7 +18,7 @@ def test_cron_jobs_are_not_on_the_video_worker():
     assert CronWorkerSettings.queue_name == CRON_QUEUE_NAME
     assert CronWorkerSettings.queue_name != WorkerSettings.queue_name
     jobs = CronWorkerSettings.cron_jobs
-    assert len(jobs) == 13
+    assert len(jobs) == 14
     assert [job.job_id for job in jobs] == [job.name for job in jobs]
     assert {job.job_id for job in jobs} == {
         "cron:check_media_storage",
@@ -34,6 +34,7 @@ def test_cron_jobs_are_not_on_the_video_worker():
         "cron:enforce_youtube_data_retention",
         "cron:process_cancellation_reviews",
         "cron:deliver_feedback_webhooks",
+        "cron:scheduled_cookie_refresh",
     }
     sweep = next(job for job in jobs if job.job_id == "cron:sweep_stale_tasks")
     assert sweep.minute == set(range(0, 60, 5))

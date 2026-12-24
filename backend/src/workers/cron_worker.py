@@ -39,6 +39,7 @@ from .tasks import (  # noqa: E402
     sweep_stale_tasks,
     unlock_paid_previews,
 )
+from ..youtube_cookies import scheduled_cookie_refresh  # noqa: E402
 
 configure_logging()
 
@@ -80,6 +81,8 @@ class CronWorkerSettings:
         scheduled(refresh_social_metrics, minute=7, second=0, timeout=1800),
         # Stored YouTube API data is refreshed or deleted within 30 days.
         scheduled(enforce_youtube_data_retention, minute=37, second=0, timeout=3000),
+        # Keeps the YouTube accounts downloads may fall back to signed in. Nothing runs while none is stored.
+        scheduled(scheduled_cookie_refresh, hour={1, 7, 13, 19}, minute=22, second=0, timeout=900),
         # Off unless CANCELLATION_REVIEWS_ENABLED; a run handles at most three reviews.
         scheduled(process_cancellation_reviews, second=30, timeout=1800),
         # Retries feedback webhook deliveries the API's first attempt didn't send.

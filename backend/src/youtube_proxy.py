@@ -458,6 +458,9 @@ def base_proxy_params(task_id: Optional[str] = None, video_id: Optional[str] = N
         params["extractor_args"] = {
             "youtubepot-bgutilhttp": {"base_url": [pot_url]},
         }
+        if "proxy" not in params:
+            # Direct requests ask mweb too, as youtube_cookies.direct_params does.
+            params["extractor_args"]["youtube"] = {"player_client": ["default", "mweb"]}
     if shutil.which("deno"):
         # yt-dlp needs a JS runtime for YouTube's player challenge. Prefer the
         # deno binary installed in the image; do not pin a player client.
