@@ -25,7 +25,7 @@ If you are new to the project, start here:
 - [Autoscaling render workers](./autoscaling.md)
   - What is shared (PostgreSQL, Redis, the bucket) and what is local scratch
   - Worker-only Compose file and checks
-- [Heavy processing on Modal (GPU), uploads in R2](./modal-render.md)
+- [Heavy processing on Modal, uploads in R2](./modal-render.md)
   - The VPS dispatches, Modal renders; the database gateway; R2 CORS
   - Setup for Coolify, checks and limits
 - [Configuration](./configuration.md)

@@ -1,6 +1,7 @@
 """Whisper stands in when the configured transcription provider fails (TRANSCRIPTION_FALLBACK)."""
 
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -104,3 +105,23 @@ def test_the_fallback_is_off_unless_asked_for(monkeypatch, value, expected):
     else:
         monkeypatch.setenv("TRANSCRIPTION_FALLBACK", value)
     assert Config().transcription_fallback == expected
+
+
+def test_whisper_runs_in_the_modal_app_s_gpu_container_when_one_is_named(monkeypatch, tmp_path):
+    audio = tmp_path / "audio.m4a"
+    audio.write_bytes(b"sound")
+    seen = []
+
+    class Remote:
+        def remote(self, *args):
+            seen.append(args)
+            return json.dumps(WHISPER_RESULT)
+
+    modal = SimpleNamespace(Cls=SimpleNamespace(
+        from_name=lambda app, name: seen.append((app, name)) or (lambda: SimpleNamespace(transcribe=Remote()))
+    ))
+    monkeypatch.setitem(sys.modules, "modal", modal)
+    monkeypatch.setenv("SUPOCLIP_WHISPER_APP", "supoclip-render")
+    monkeypatch.setattr(transcription, "_prepare_audio_for_transcription", lambda _path: audio)
+    assert transcription.transcribe_with_whisper(tmp_path / "video.mp4", "turbo", "en_us") == WHISPER_RESULT
+    assert seen == [("supoclip-render", "Whisper"), (b"sound", ".m4a", "turbo", "en")]

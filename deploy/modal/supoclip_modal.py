@@ -4,13 +4,14 @@ Deploy from the repository root, with the Modal CLI logged in:
 
     modal deploy deploy/modal/supoclip_modal.py
 
-Three pieces:
+Four pieces:
 
-- ``GpuRenderer``: video generation, studio preparation, exports with dynamic
-  edits. ffmpeg uses NVENC when the GPU offers it (``FFMPEG_VIDEO_ENCODER=auto``
-  falls back to libx264 otherwise) and Whisper runs on CUDA.
-- ``CpuRenderer``: short re-encodes and the API's clip edits (trim, split,
-  merge, captions, settings re-render). No GPU, so it starts faster and costs less.
+- ``HeavyRenderer``: video generation, studio preparation, exports. CPU only:
+  Modal's GPU containers do not expose NVIDIA's video encoder, so ffmpeg would
+  leave a GPU idle. Bursts to many cores and is billed for what it uses.
+- ``LightRenderer``: short re-encodes and the API's clip edits (trim, split,
+  merge, captions, settings re-render).
+- ``Whisper``: transcription on a GPU, started only when AssemblyAI fails.
 - ``dispatch``: the HTTPS endpoint the application host calls
   (``backend/src/render_offload.py``). It starts a call, reports on it and
   cancels it; it never touches the database or the bucket itself.
@@ -25,16 +26,15 @@ Deploy-time settings (environment of the machine running ``modal deploy``):
     SUPOCLIP_MODAL_APP              app name (default supoclip-render)
     SUPOCLIP_MODAL_SECRET           secret with the worker environment (default supoclip-render)
     SUPOCLIP_MODAL_DISPATCH_SECRET  secret with SUPOCLIP_DISPATCH_TOKEN (default supoclip-dispatch)
-    SUPOCLIP_MODAL_GPU              GPU type (default L4)
-    SUPOCLIP_MODAL_GPU_CPU          vCPUs of a GPU container (default 8)
-    SUPOCLIP_MODAL_GPU_MEMORY_MB    memory of a GPU container (default 16384; more is billed only while used)
-    SUPOCLIP_MODAL_GPU_MAX          most GPU containers at once (default 4)
-    SUPOCLIP_MODAL_GPU_MIN          GPU containers kept warm (default 0)
-    SUPOCLIP_MODAL_GPU_JOBS         jobs one GPU container runs at once (default 1)
-    SUPOCLIP_MODAL_CPU_CPU          vCPUs of a CPU container (default 4)
-    SUPOCLIP_MODAL_CPU_MEMORY_MB    memory of a CPU container (default 8192)
-    SUPOCLIP_MODAL_CPU_MAX          most CPU containers at once (default 4)
-    SUPOCLIP_MODAL_CPU_MIN          CPU containers kept warm (default 0; 1 makes trims snappy)
+    SUPOCLIP_MODAL_HEAVY_CPU        cores requested, and the most used, by a heavy container (default 4,16)
+    SUPOCLIP_MODAL_HEAVY_MEMORY_MB  memory requested by a heavy container (default 8192; more is billed while used)
+    SUPOCLIP_MODAL_HEAVY_MAX        most heavy containers at once (default 4)
+    SUPOCLIP_MODAL_HEAVY_MIN        heavy containers kept warm (default 0)
+    SUPOCLIP_MODAL_LIGHT_CPU        the same for a light container (default 2,8)
+    SUPOCLIP_MODAL_LIGHT_MEMORY_MB  (default 4096)
+    SUPOCLIP_MODAL_LIGHT_MAX        (default 4)
+    SUPOCLIP_MODAL_LIGHT_MIN        (default 0; 1 makes trims snappy)
+    SUPOCLIP_MODAL_WHISPER_GPU      GPU type of the Whisper fallback (default L4)
     SUPOCLIP_MODAL_IDLE_SECONDS     how long an idle container stays up (default 120)
     SUPOCLIP_MODAL_REGION           optional region, e.g. eu or us-east (close to the VPS)
     SUPOCLIP_MODAL_WHISPER_MODELS   Whisper models baked into the image (default "small turbo":
@@ -67,16 +67,21 @@ APP_NAME = _env("SUPOCLIP_MODAL_APP", "supoclip-render")
 RENDER_SECRET = _env("SUPOCLIP_MODAL_SECRET", "supoclip-render")
 DISPATCH_SECRET = _env("SUPOCLIP_MODAL_DISPATCH_SECRET", "supoclip-dispatch")
 
-GPU_TYPE = _env("SUPOCLIP_MODAL_GPU", "L4")
-GPU_CPU = float(_env("SUPOCLIP_MODAL_GPU_CPU", "8"))
-GPU_MEMORY_MB = int(_env("SUPOCLIP_MODAL_GPU_MEMORY_MB", "16384"))
-GPU_MAX = int(_env("SUPOCLIP_MODAL_GPU_MAX", "4"))
-GPU_MIN = int(_env("SUPOCLIP_MODAL_GPU_MIN", "0"))
-GPU_JOBS = max(1, int(_env("SUPOCLIP_MODAL_GPU_JOBS", "1")))
-CPU_CPU = float(_env("SUPOCLIP_MODAL_CPU_CPU", "4"))
-CPU_MEMORY_MB = int(_env("SUPOCLIP_MODAL_CPU_MEMORY_MB", "8192"))
-CPU_MAX = int(_env("SUPOCLIP_MODAL_CPU_MAX", "4"))
-CPU_MIN = int(_env("SUPOCLIP_MODAL_CPU_MIN", "0"))
+
+def _cores(name: str, default: str) -> tuple[float, float]:
+    request, _, limit = _env(name, default).partition(",")
+    return float(request), max(float(request), float(limit or request))
+
+
+HEAVY_CPU = _cores("SUPOCLIP_MODAL_HEAVY_CPU", "4,16")
+HEAVY_MEMORY_MB = int(_env("SUPOCLIP_MODAL_HEAVY_MEMORY_MB", "8192"))
+HEAVY_MAX = int(_env("SUPOCLIP_MODAL_HEAVY_MAX", "4"))
+HEAVY_MIN = int(_env("SUPOCLIP_MODAL_HEAVY_MIN", "0"))
+LIGHT_CPU = _cores("SUPOCLIP_MODAL_LIGHT_CPU", "2,8")
+LIGHT_MEMORY_MB = int(_env("SUPOCLIP_MODAL_LIGHT_MEMORY_MB", "4096"))
+LIGHT_MAX = int(_env("SUPOCLIP_MODAL_LIGHT_MAX", "4"))
+LIGHT_MIN = int(_env("SUPOCLIP_MODAL_LIGHT_MIN", "0"))
+WHISPER_GPU = _env("SUPOCLIP_MODAL_WHISPER_GPU", "L4")
 IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_IDLE_SECONDS", "120"))
 REGION = (os.environ.get("SUPOCLIP_MODAL_REGION") or "").strip()
 WHISPER_MODELS = [m for m in _env("SUPOCLIP_MODAL_WHISPER_MODELS", "small turbo").replace(",", " ").split() if m]
@@ -138,12 +143,12 @@ render_image = (
         "TEMP_DIR": SCRATCH,
         "MEDIA_STORAGE": "s3",
         "FX_LIBRARY_DIR": "/app/fx_library",
-        "FFMPEG_VIDEO_ENCODER": "auto",
+        "FFMPEG_VIDEO_ENCODER": "libx264",
         "EMBED_CRON_WORKER": "0",
-        # AssemblyAI (or Soniox) first; when it fails, Whisper on this container's GPU.
+        # AssemblyAI (or Soniox) first; when it fails, the Whisper class below.
         "TRANSCRIPTION_FALLBACK": "whisper",
         "WHISPER_MODEL_SIZE": "turbo",
-        "NVIDIA_DRIVER_CAPABILITIES": "compute,utility,video",
+        "SUPOCLIP_WHISPER_APP": APP_NAME,
     })
     .workdir("/app")
     .add_local_dir(REPO / "frontend/src/lib/fx/core", "/frontend/src/lib/fx/core", copy=True)
@@ -271,19 +276,17 @@ class _Runner:
 
 @app.cls(
     image=render_image,
-    gpu=GPU_TYPE,
-    cpu=GPU_CPU,
-    memory=GPU_MEMORY_MB,
+    cpu=HEAVY_CPU,
+    memory=HEAVY_MEMORY_MB,
     timeout=JOB_TIMEOUT_SECONDS,
     secrets=[modal.Secret.from_name(RENDER_SECRET)],
     scaledown_window=IDLE_SECONDS,
-    min_containers=GPU_MIN,
-    max_containers=GPU_MAX,
+    min_containers=HEAVY_MIN,
+    max_containers=HEAVY_MAX,
     retries=0,  # The video queue retries, with its own try count.
     **_region,
 )
-@modal.concurrent(max_inputs=GPU_JOBS)
-class GpuRenderer(_Runner):
+class HeavyRenderer(_Runner):
     @modal.enter()
     def start(self) -> None:
         self._setup()
@@ -295,18 +298,18 @@ class GpuRenderer(_Runner):
 
 @app.cls(
     image=render_image,
-    cpu=CPU_CPU,
-    memory=CPU_MEMORY_MB,
+    cpu=LIGHT_CPU,
+    memory=LIGHT_MEMORY_MB,
     timeout=JOB_TIMEOUT_SECONDS,
     secrets=[modal.Secret.from_name(RENDER_SECRET)],
     scaledown_window=IDLE_SECONDS,
-    min_containers=CPU_MIN,
-    max_containers=CPU_MAX,
+    min_containers=LIGHT_MIN,
+    max_containers=LIGHT_MAX,
     retries=0,
     **_region,
 )
 @modal.concurrent(max_inputs=4)
-class CpuRenderer(_Runner):
+class LightRenderer(_Runner):
     @modal.enter()
     def start(self) -> None:
         self._setup()
@@ -314,6 +317,38 @@ class CpuRenderer(_Runner):
     @modal.method()
     async def run(self, name: str, args: list, kwargs: dict, job: dict) -> dict:
         return await self._execute(name, args, kwargs, job)
+
+
+# --- Whisper ----------------------------------------------------------------------
+
+@app.cls(
+    image=render_image,
+    gpu=WHISPER_GPU,
+    cpu=2,
+    memory=8192,
+    timeout=3600,
+    scaledown_window=60,
+    max_containers=2,
+    **_region,
+)
+class Whisper:
+    """The transcription fallback (``_whisper_on_modal_gpu`` in backend/src/media/transcription.py).
+
+    Gets the audio and returns Whisper's result as JSON. No secrets, database or bucket.
+    """
+
+    @modal.method()
+    def transcribe(self, audio: bytes, suffix: str, model: str, language: str | None) -> str:
+        import json
+        import tempfile
+
+        from src.media.transcription import run_whisper
+
+        with tempfile.NamedTemporaryFile(suffix=suffix) as file:
+            file.write(audio)
+            file.flush()
+            # Timings are numpy floats.
+            return json.dumps(run_whisper(Path(file.name), model, language), default=float)
 
 
 # --- Dispatcher -------------------------------------------------------------------
@@ -354,7 +389,7 @@ def dispatch():
     if len(token) < 32:
         raise RuntimeError("SUPOCLIP_DISPATCH_TOKEN must be at least 32 characters")
     expected = f"Bearer {token}".encode()
-    pools = {"gpu": GpuRenderer, "cpu": CpuRenderer}
+    pools = {"heavy": HeavyRenderer, "light": LightRenderer}
     web = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     def authorize(authorization: str | None) -> None:

@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-24
 
-- **Under the hood:** Self-hosted installs can run downloads, transcription and rendering on Modal GPUs, with Whisper taking over when AssemblyAI fails. The workers' health check no longer keeps a processor busy on small servers. ([#1](https://github.com/dali012/supoclip/pull/1))
+- **Under the hood:** Self-hosted installs can run downloads, transcription and rendering on Modal, with Whisper on a GPU taking over when AssemblyAI fails. The workers' health check no longer keeps a processor busy on small servers. ([#1](https://github.com/dali012/supoclip/pull/1))
 
 ## 2026-12-23
 

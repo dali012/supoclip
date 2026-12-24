@@ -118,7 +118,7 @@ async def test_a_job_runs_on_modal_and_returns_its_result(modal_env, monkeypatch
 
     assert result == {"clips": 3}
     _, _, payload = dispatcher.calls[0]
-    assert payload["name"] == "render_video_task" and payload["pool"] == ro.GPU_POOL
+    assert payload["name"] == "render_video_task" and payload["pool"] == ro.HEAVY_POOL
     assert payload["kwargs"] == {"task_id": "task-1", "url": "u"}
     assert payload["job"]["job_id"] == "job-1" and payload["job"]["job_try"] == 2
     assert payload["job"]["enqueue_time"] == ctx["enqueue_time"].timestamp()
@@ -242,7 +242,7 @@ async def test_clip_edits_run_on_modal_after_closing_the_request_transaction(mod
     assert await ro.run_clip_edit(service, "trim_clip", "task-1", "clip-1", 1.0, 2.0) == {"id": "clip-1"}
     assert service.calls == [] and service.db.commits == 1
     _, _, payload = dispatcher.calls[0]
-    assert payload["name"] == "task_service_edit" and payload["pool"] == ro.CPU_POOL
+    assert payload["name"] == "task_service_edit" and payload["pool"] == ro.LIGHT_POOL
     assert payload["args"] == ["trim_clip", "task-1", "clip-1", 1.0, 2.0]
 
 

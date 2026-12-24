@@ -2,8 +2,8 @@
 
 With `RENDER_BACKEND=modal`, the application host (for example a small VPS run
 by Coolify) keeps the web app, the API, PostgreSQL, Redis and the queue, and
-sends every heavy media job to [Modal](https://modal.com) containers with a
-GPU. Uploaded videos go from the browser straight to the media bucket
+sends every heavy media job to [Modal](https://modal.com) containers, billed by
+the second. Uploaded videos go from the browser straight to the media bucket
 (Cloudflare R2 here), and Modal reads them from there.
 
 Read [render-worker.md](./render-worker.md) first: a Modal container is a video
@@ -17,10 +17,11 @@ application host and nothing else.
 | Web app, API, auth, billing, SSE progress, ZIP downloads | Application host |
 | Queue admission, per-account render slots, cancellation flags | Application host (Redis) |
 | Scheduler (`supoclip_cron`), AI edit worker, social publishing | Application host |
-| Download, transcription, analysis, clip rendering (`render_video_task`) | Modal, GPU class |
-| Studio prepare / export / combine, dynamic-edits analysis and re-renders | Modal, GPU class |
-| Preset exports, applying a studio export | Modal, CPU class |
-| Trim, split, merge, caption edits, "apply settings to all clips" | Modal, CPU class |
+| Download, transcription, analysis, clip rendering (`render_video_task`) | Modal, heavy class |
+| Whisper, when AssemblyAI fails | Modal, GPU, started on demand |
+| Studio prepare / export / combine, dynamic-edits analysis and re-renders | Modal, heavy class |
+| Preset exports, applying a studio export | Modal, light class |
+| Trim, split, merge, caption edits, "apply settings to all clips" | Modal, light class |
 | Uploads | Browser → bucket (presigned multipart), never through the host |
 
 The video worker on the application host stays the only consumer of
@@ -111,12 +112,13 @@ The first deploy builds the image (CUDA wheels, fonts, deno cache, Whisper
 model), which takes several minutes. Later deploys only rebuild the layers
 whose files changed; the source code is the last one.
 
-Sizing is set at deploy time with environment variables (GPU type, vCPUs,
-memory, containers kept warm, region); they are listed at the top of
-`deploy/modal/supoclip_modal.py`. The defaults are an L4 with 8 vCPUs and
-16 GB, at most 4 at once, none kept warm. Most of a render is ffmpeg on the
-CPU (filters, captions, cropping), so vCPUs matter as much as the GPU; the GPU
-encodes (NVENC) and runs Whisper. Put the containers in the VPS's region
+Sizing is set at deploy time with environment variables (cores, memory,
+containers kept warm, region); they are listed at the top of
+`deploy/modal/supoclip_modal.py`. A heavy container asks for 4 cores and may use
+16; Modal bills the larger of what was asked and what was used, so waiting for
+AssemblyAI costs little and rendering gets the cores. At most 4 run at once, none
+is kept warm. Renders have no GPU: Modal does not expose NVIDIA's video encoder
+(`libnvidia-encode`), so ffmpeg encodes on the CPU either way. Put the containers in the VPS's region
 (`SUPOCLIP_MODAL_REGION`, for example `eu`): every job talks to PostgreSQL and
 Redis many times.
 
@@ -162,7 +164,7 @@ fails, and the queue retries it.
 1. `curl <dispatch-url>/health` answers `{"ok": true}`.
 2. `docker logs supoclip-modal-gateway` says the gateway is open.
 3. Generate from a YouTube link and from an uploaded file. The worker log on
-   the VPS shows `render_video_task running on Modal (gpu) as call ...`, and
+   the VPS shows `render_video_task running on Modal (heavy) as call ...`, and
    the Modal dashboard shows the call and its logs.
 4. Open a clip in the studio, export it; trim and split a clip on the task page.
 5. Cancel a generation while it is processing: the Modal call stops at its next
@@ -179,12 +181,12 @@ fails, and the queue retries it.
   helper on the VPS is not reachable from Modal; leave
   `YOUTUBE_POT_PROVIDER_URL` empty there.
 - **Cold starts.** A container that has to start adds roughly 10 to 60 seconds
-  before a job begins. Keep one CPU container warm
-  (`SUPOCLIP_MODAL_CPU_MIN=1`) if trims and caption edits should answer
+  before a job begins. Keep one light container warm
+  (`SUPOCLIP_MODAL_LIGHT_MIN=1`) if trims and caption edits should answer
   quickly; that one is billed while idle.
 - **Transcription.** AssemblyAI (or Soniox) transcribes. When it fails (no
   credit, an outage, a rejected key), the job goes on with Whisper `turbo` on the
-  container's GPU (`TRANSCRIPTION_FALLBACK=whisper`, set in the image). Whisper
+  separate GPU container (`TRANSCRIPTION_FALLBACK=whisper`, set in the image). Whisper
   does not label speakers. A recording the provider says has no speech is not
   sent to Whisper, which would invent words. The stored transcript counts as the
   provider's, so a retry reuses it. `TRANSCRIPTION_PROVIDER=whisper` in the Modal
@@ -193,7 +195,7 @@ fails, and the queue retries it.
   container downloads it first.
 - **Database connections.** Each Modal container keeps its own small pool
   (`DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW` in the secret). Keep
-  `SUPOCLIP_MODAL_GPU_MAX + SUPOCLIP_MODAL_CPU_MAX` times that well under
+  `SUPOCLIP_MODAL_HEAVY_MAX + SUPOCLIP_MODAL_LIGHT_MAX` times that well under
   PostgreSQL's `max_connections`.
 - **Same release on both sides.** Redeploy Modal (`modal deploy ...`) whenever
   the backend changes, before or with the VPS. A job sent to an older image

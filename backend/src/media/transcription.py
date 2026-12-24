@@ -710,14 +710,33 @@ def transcribe_with_whisper(
     ``en_us`` are reduced to the ISO 639-1 base Whisper expects.
     """
     audio_path = _prepare_audio_for_transcription(video_path)
-    model = _get_whisper_model(model_name)
     whisper_language = language.split("_", 1)[0] if language else None
     logger.info(
         "Starting Whisper transcription with model: %s (language: %s)",
         model_name,
         whisper_language or "auto",
     )
-    return model.transcribe(str(audio_path), word_timestamps=True, language=whisper_language)
+    gpu_app = os.getenv("SUPOCLIP_WHISPER_APP", "").strip()
+    if gpu_app:
+        return _whisper_on_modal_gpu(gpu_app, audio_path, model_name, whisper_language)
+    return run_whisper(audio_path, model_name, whisper_language)
+
+
+def run_whisper(audio_path: Path, model_name: str, language: Optional[str]) -> Dict[str, Any]:
+    """Whisper's result for an audio file, computed in this process."""
+    return _get_whisper_model(model_name).transcribe(str(audio_path), word_timestamps=True, language=language)
+
+
+def _whisper_on_modal_gpu(app_name: str, audio_path: Path, model_name: str, language: Optional[str]) -> Dict[str, Any]:
+    """``run_whisper`` in the Modal app's GPU container (deploy/modal/supoclip_modal.py).
+
+    Render containers have no GPU: it would sit idle, and billed, through the
+    download, the analysis and the render.
+    """
+    import modal  # Only there inside a Modal container, the one place this is set.
+
+    whisper = modal.Cls.from_name(app_name, "Whisper")()
+    return json.loads(whisper.transcribe.remote(audio_path.read_bytes(), audio_path.suffix, model_name, language))
 
 
 def _whisper_result_to_transcript_data(whisper_result: Dict[str, Any]) -> Dict[str, Any]:

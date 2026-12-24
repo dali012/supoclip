@@ -35,21 +35,21 @@ logger = logging.getLogger(__name__)
 # Set in the Modal image. A job running there never offloads again.
 REMOTE_ENV = "SUPOCLIP_RENDER_REMOTE"
 
-GPU_POOL = "gpu"
-CPU_POOL = "cpu"
+HEAVY_POOL = "heavy"
+LIGHT_POOL = "light"
 
-# Which Modal container class runs a job. Rendering and studio preparation use
-# the GPU class (NVENC, Whisper on CUDA); short re-encodes and edits use CPU.
+# Which Modal container class runs a job. Rendering and studio preparation get the
+# class with many cores; short re-encodes and edits get the small one.
 JOB_POOLS: dict[str, str] = {
-    "render_video_task": GPU_POOL,
-    "prepare_editor": GPU_POOL,
-    "export_editor": GPU_POOL,
-    "combine_editor": GPU_POOL,
-    "editor_fx_analysis": GPU_POOL,
-    "fx_clip_job": GPU_POOL,
-    "export_clip_preset": CPU_POOL,
-    "apply_editor_export": CPU_POOL,
-    "task_service_edit": CPU_POOL,
+    "render_video_task": HEAVY_POOL,
+    "prepare_editor": HEAVY_POOL,
+    "export_editor": HEAVY_POOL,
+    "combine_editor": HEAVY_POOL,
+    "editor_fx_analysis": HEAVY_POOL,
+    "fx_clip_job": HEAVY_POOL,
+    "export_clip_preset": LIGHT_POOL,
+    "apply_editor_export": LIGHT_POOL,
+    "task_service_edit": LIGHT_POOL,
 }
 
 # TaskService methods the API may run on Modal (``run_clip_edit``). Each one
