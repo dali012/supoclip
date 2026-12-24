@@ -182,18 +182,18 @@ fails, and the queue retries it.
   the VPS disk. They still play, but a Modal container cannot open them, so
   editing or re-rendering them fails. New projects are entirely in the bucket.
 - **YouTube downloads** now come from Modal's addresses, which YouTube treats
-  like any datacenter, and it judges them by cloud. In a test on 2026-12-24 every
-  Google Cloud container could download without an account, and no AWS or Azure
-  one could, whatever the client or PO token. Modal picks the cloud, and what a region
-  gets changes within hours: `us-central` was Google Cloud 11 times in 19, and later
-  the same day Azure 5 times in 5, while `us-south` was Google Cloud 5 times in 5.
-  So the renderers stay near the VPS, and a refused download moves: two
-  small `youtube_fetch` containers try it in each of
-  `SUPOCLIP_MODAL_YOUTUBE_REGIONS` in turn (default `us-south us-east us-central`). The
-  first file comes back through the bucket (`backend/src/youtube_relay.py`). They hold no
+  like any datacenter, and it judges them by cloud. In tests on 2026-12-24 no AWS or
+  Azure container could download without an account, whatever the client or PO token.
+  Google Cloud ones could at first; hours later, after many requests, about one in
+  four still could. Modal picks the cloud, and what a region gets changes too.
+  So the renderers stay near the VPS, and a refused download moves: one
+  small `youtube_fetch` container tries it in each of `SUPOCLIP_MODAL_YOUTUBE_REGIONS`
+  (default `us-south us-east us-central us-west`) at once, up to three times. The
+  first file comes back through the bucket (`backend/src/youtube_relay.py`), which worked for
+  6 of 8 downloads in those tests. The containers hold no
   credentials. If all are refused, the stored
-  [cookie profiles](./youtube-download.md#cookie-profiles) are next. `MODAL_CLOUD_PROVIDER`
-  tells which cloud a container got. Every render container also runs its own PO token
+  [cookie profiles](./youtube-download.md#cookie-profiles) are next. The log names each
+  container's cloud. Every render container also runs its own PO token
   server on its loopback (the image sets `YOUTUBE_POT_PROVIDER_URL`).
   Copy `YOUTUBE_DATA_API_KEY` to the Modal secret too: a `GOOGLE_API_KEY` made for
   Gemini is usually refused there, and titles then depend on the bot check.

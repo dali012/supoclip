@@ -5,14 +5,14 @@ YouTube refuses some clouds' addresses outright and lets others through
 database, which is not where the welcome addresses are, so only the download
 moves: ``youtube_fetch`` in deploy/modal/supoclip_modal.py runs in another
 region, one download per container. Which cloud a region gets changes from day to
-day, so there are several, tried in order. It holds no credential. The caller hands it
-a presigned URL for one object, then takes the file from the bucket.
+day, so one container starts in each of several and the first file wins. They hold no
+credential: the caller hands each a presigned URL for one object, then takes the
+file from the bucket.
 """
 
 import logging
 import os
 import uuid
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -26,9 +26,10 @@ logger = logging.getLogger(__name__)
 APP_ENV = "SUPOCLIP_YOUTUBE_FETCH_APP"
 FUNCTIONS_ENV = "SUPOCLIP_YOUTUBE_FETCH_FUNCTIONS"
 
-# A container may land on a refused address, so two go at once in each region and the first file wins.
-PER_REGION = 2
+# Containers started together in one region tend to get the same cloud: one per region, then again.
+WAVES = 3
 URL_SECONDS = 3600
+POLL_SECONDS = 0.5
 
 
 def relay_app() -> str:
@@ -89,8 +90,9 @@ def download(url: str, video_id: str, max_height: Optional[int], directory: Path
     storage = MediaStorage()
     if not storage.enabled:
         return None
-    for function in os.getenv(FUNCTIONS_ENV, "").split():
-        result = _region(storage, _spawn(app, function), url, video_id, max_height, directory)
+    functions = os.getenv(FUNCTIONS_ENV, "").split()
+    for _ in range(WAVES if functions else 0):
+        result = _wave(storage, [_spawn(app, function) for function in functions], url, video_id, max_height, directory)
         if isinstance(result, Path):
             return result
         for message in result:
@@ -101,34 +103,33 @@ def download(url: str, video_id: str, max_height: Optional[int], directory: Path
     return None
 
 
-def _region(storage: MediaStorage, spawn, url, video_id, max_height, directory: Path) -> Path | list[str]:
-    """One region's containers: the first file, or what each of them was told."""
+def _wave(storage: MediaStorage, spawners, url, video_id, max_height, directory: Path) -> Path | list[str]:
+    """One container per region: the first file, or what each of them was told."""
     # Below sources/, where the orphan sweep removes what a killed job leaves behind.
-    keys = [storage.key("sources", "youtube-relay", uuid.uuid4().hex, "video.mp4") for _ in range(PER_REGION)]
+    keys = [storage.key("sources", "youtube-relay", uuid.uuid4().hex, "video.mp4") for _ in spawners]
     calls: dict[str, Any] = {}
     errors: list[str] = []
-    pool = ThreadPoolExecutor(PER_REGION)
     try:
-        for key in keys:
+        for key, spawn in zip(keys, spawners):
             upload_url = storage.client.generate_presigned_url(
                 "put_object", Params={"Bucket": storage.bucket, "Key": key}, ExpiresIn=URL_SECONDS,
             )
             calls[key] = spawn(url, video_id, max_height, upload_url)
-        waiting = {pool.submit(call.get): key for key, call in calls.items()}
-        while waiting:
-            finished, _ = wait(waiting, return_when=FIRST_COMPLETED)
-            for future in finished:
-                key = waiting.pop(future)
+        while calls:
+            for key, call in list(calls.items()):
                 try:
-                    result = future.result()
+                    result = call.get(timeout=POLL_SECONDS)
                 except Exception as error:  # noqa: BLE001 - the other container may still do it
+                    if type(error).__name__ == "TimeoutError":  # Not FunctionTimeoutError: still running.
+                        continue
                     result = {"error": type(error).__name__}
                 calls.pop(key)
                 if "suffix" in result:
                     path = directory / f"{video_id}{result['suffix']}"
                     storage.client.download_file(storage.bucket, key, str(path))
-                    logger.info("YouTube video %s came through the relay", video_id)
+                    logger.info("YouTube video %s came through the relay on %s", video_id, result.get("where", "Modal"))
                     return path
+                logger.info("Relayed download refused on %s", result.get("where", "Modal"))
                 errors.append(result["error"])
         return errors
     except Exception as error:  # noqa: BLE001 - Modal or the bucket failed; the accounts are next
@@ -140,7 +141,6 @@ def _region(storage: MediaStorage, spawn, url, video_id, max_height, directory: 
                 call.cancel(terminate_containers=True)
             except Exception as error:  # noqa: BLE001
                 logger.warning("Could not cancel a relayed download: %s", type(error).__name__)
-        pool.shutdown(wait=False)
         for key in keys:
             try:
                 storage.client.delete_object(Bucket=storage.bucket, Key=key)

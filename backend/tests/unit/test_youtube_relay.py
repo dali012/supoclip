@@ -1,6 +1,5 @@
 """The download that moves to another region when YouTube refuses the renderer's address."""
 
-import threading
 from types import SimpleNamespace
 
 import pytest
@@ -31,19 +30,18 @@ class Call:
     """One spawned container. An answer of None never comes, until the call is cancelled."""
 
     def __init__(self, answer):
-        self.answer, self.cancelled = answer, threading.Event()
+        self.answer, self.cancelled = answer, False
 
-    def get(self):
+    def get(self, timeout):
         if self.answer is None:
-            self.cancelled.wait(10)
-            raise RuntimeError("cancelled")
+            raise TimeoutError
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
 
     def cancel(self, terminate_containers=False):
         assert terminate_containers
-        self.cancelled.set()
+        self.cancelled = True
 
 
 @pytest.fixture
@@ -75,7 +73,7 @@ def setup(monkeypatch, tmp_path):
 def test_the_first_file_wins_and_the_other_container_stops(setup, tmp_path):
     case = setup(None, {"suffix": ".mp4"})
     assert case.run() == tmp_path / "x.mp4"
-    assert case.calls[0].cancelled.is_set()
+    assert case.calls[0].cancelled
     assert len(case.client.deleted) == 2
 
 
@@ -84,15 +82,15 @@ def test_one_refusal_leaves_the_other_container_to_finish(setup, tmp_path):
     assert case.run() == tmp_path / "x.webm"
 
 
-def test_a_refused_region_is_followed_by_the_next(setup):
+def test_a_refused_wave_is_followed_by_another(setup):
     case = setup({"error": BOT}, RuntimeError("container died"), {"error": BOT}, {"suffix": ".mp4"})
     assert case.run() is not None
-    assert case.regions == ["south", "south", "east", "east"]
+    assert case.regions == ["south", "east", "south", "east"]
     assert len(set(case.client.deleted)) == 4
 
 
 def test_nobody_got_through(setup):
-    case = setup(*[{"error": BOT}] * 4)
+    case = setup(*[{"error": BOT}] * 2 * relay.WAVES)
     assert case.run() is None
 
 
@@ -104,7 +102,7 @@ def test_an_unavailable_video_is_not_asked_for_again(setup):
 
 
 def test_a_bucket_problem_falls_through_to_the_accounts(setup):
-    case = setup({"suffix": ".mp4"}, {"suffix": ".mp4"}, {"suffix": ".mp4"}, {"suffix": ".mp4"})
+    case = setup(*[{"suffix": ".mp4"}] * 2 * relay.WAVES)
     case.client.download_file = lambda *_: (_ for _ in ()).throw(OSError("bucket"))
     assert case.run() is None
 

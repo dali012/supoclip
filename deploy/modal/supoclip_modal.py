@@ -41,7 +41,7 @@ Deploy-time settings (environment of the machine running ``modal deploy``):
     SUPOCLIP_MODAL_HEAVY_IDLE_SECONDS  the same for a heavy container (default 30)
     SUPOCLIP_MODAL_REGION           optional region, e.g. eu or us-east (close to the VPS)
     SUPOCLIP_MODAL_RENDER_REGION    region of the renderers only (default: the one above)
-    SUPOCLIP_MODAL_YOUTUBE_REGIONS  regions of youtube_fetch, tried in this order (default "us-south us-east us-central";
+    SUPOCLIP_MODAL_YOUTUBE_REGIONS  regions of youtube_fetch, tried together (default "us-south us-east us-central us-west";
                                     YouTube refuses some clouds, and regions differ in which they use: docs/modal-render.md)
     SUPOCLIP_MODAL_WHISPER_MODELS   Whisper models baked into the image (default "small turbo":
                                     small checks word times at each cut, turbo is the transcription fallback)
@@ -92,7 +92,7 @@ LIGHT_IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_IDLE_SECONDS", "120"))
 HEAVY_IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_HEAVY_IDLE_SECONDS", "30"))
 REGION = (os.environ.get("SUPOCLIP_MODAL_REGION") or "").strip()
 RENDER_REGION = (os.environ.get("SUPOCLIP_MODAL_RENDER_REGION") or "").strip() or REGION
-YOUTUBE_REGIONS = _env("SUPOCLIP_MODAL_YOUTUBE_REGIONS", "us-south us-east us-central").replace(",", " ").split()
+YOUTUBE_REGIONS = _env("SUPOCLIP_MODAL_YOUTUBE_REGIONS", "us-south us-east us-central us-west").replace(",", " ").split()
 WHISPER_MODELS = [m for m in _env("SUPOCLIP_MODAL_WHISPER_MODELS", "small turbo").replace(",", " ").split() if m]
 
 # Longer than the video worker's 3 h job timeout: the worker gives up first.
@@ -421,7 +421,8 @@ def youtube_fetch(url: str, video_id: str, max_height: int | None, upload_url: s
         print("The PO token server did not start")
     from src.youtube_relay import fetch
 
-    return fetch(url, video_id, max_height, upload_url)
+    where = f"{os.environ.get('MODAL_CLOUD_PROVIDER', '')} {os.environ.get('MODAL_REGION', '')}"
+    return {**fetch(url, video_id, max_height, upload_url), "where": where}
 
 
 for _youtube_region in YOUTUBE_REGIONS:
