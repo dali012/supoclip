@@ -500,7 +500,7 @@ async def supoclip_create_clip_task(
         cut_long_pauses: Shorten long silences to a natural breath (default on).
         remove_filler_words: Cut disfluencies like "um" and "uh" (default on).
         clip_length: auto, short, medium or long. Highlights and topic clips: per
-            clip, auto (15-60s), short (15-30s), medium (30-60s), long (60-120s).
+            clip, auto (up to 110s, usually 55-90s), short (15-30s), medium (30-60s), long (60-120s).
             Series: per part, auto (45-150s), short (30-60s), medium (45-90s),
             long (90-175s). Recap: total, auto (scales with the video), short
             (~45s), medium (~75s), long (~2 min). Trailer: total, auto (~30s),

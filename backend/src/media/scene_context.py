@@ -7,6 +7,7 @@ No network/model downloads or additional runtime dependencies are required.
 """
 
 import logging
+import os
 from dataclasses import dataclass
 from collections import Counter
 from typing import Any, Callable, List, Optional, Sequence, Tuple
@@ -67,6 +68,12 @@ FILL_FACE_RATE = 0.5
 # shows one close face in ONE_FACE_RATE of its samples, it is a talking head: the tracked crop follows it.
 TEXT_ONLY_REASONS = frozenset({"text_cut_by_crop", "screen_content_outside_crop"})
 ONE_FACE_RATE = 0.6
+# WIDE_SHOT_FRAMING=mix: a shot with hardly a face and no single moving subject is shown about 4:3 on blur.
+WIDE_VIEW_MAX_FACE_RATE = 0.3
+WIDE_VIEW_OPEN_RATE = 0.6
+WIDE_VIEW_REASON = "wide_view"
+# Half of the width kept around the middle of the shot; the fit planner adds its margin and shows 75 %.
+WIDE_VIEW_HALF_WIDTH = 0.34
 # Share of a still shot's samples without a face that makes it a picture nobody is in.
 STILL_FACELESS_RATE = 0.7
 
@@ -701,6 +708,18 @@ def _moving_subject(shot: Sequence[SceneEvidence], crop_fraction: float) -> bool
                 and np.ptp(np.percentile(centers, [10, 90])) > .4 * crop_fraction)
 
 
+def _wide_view(shot: Sequence[SceneEvidence], reason: str) -> bool:
+    """Scenery or gameplay: nobody close to the camera, and nothing the crop could follow instead."""
+    return (reason == "no_reliable_close_subject"
+            and _rate(shot, lambda s: s.face_count >= 1) <= WIDE_VIEW_MAX_FACE_RATE
+            and _rate(shot, lambda s: s.action_x is None) >= WIDE_VIEW_OPEN_RATE)
+
+
+def wide_shots_mixed() -> bool:
+    """``WIDE_SHOT_FRAMING=mix``: show some faceless wide shots wider than the 9:16 crop (default: fill)."""
+    return os.getenv("WIDE_SHOT_FRAMING", "fill").strip().lower() == "mix"
+
+
 def _one_close_face(shot: Sequence[SceneEvidence]) -> bool:
     """One person, close and away from the frame edge, in most of the shot."""
     return _rate(shot, lambda s: s.face_count == 1 and s.face_area >= CLOSE_FACE_AREA
@@ -981,7 +1000,8 @@ def stabilize_layout_plan(plan: list[dict]) -> list[dict]:
 
 def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequence[float],
                               duration: float, crop_fraction: float,
-                              read_words: Optional[WordReader] = None) -> list[dict]:
+                              read_words: Optional[WordReader] = None,
+                              wide_shots: bool = False) -> list[dict]:
     """Choose one layout per shot. A shot fills the frame unless it is content.
 
     - ``face``: a confident subject; the tracked crop follows it. A brief missed face in an otherwise
@@ -990,6 +1010,9 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
       a subtitled scene): a full-height crop centred at ``x`` (``fill_x``).
     - ``fit``: content, where the full width is the point (``content_reason``): the whole frame on a
       blurred canvas. Only this kind shows the picture small, and only for the shots that are content.
+
+    ``wide_shots`` also shows faceless wide shots (``_wide_view``) about 4:3, never two in a row, so a run of
+    gameplay or scenery alternates between the wider view and the crop that fills the frame.
 
     ``read_words(time)`` reads the words on a frame; without it only a still picture can be content. Every
     entry carries ``fill_x``, the crop it would get if it filled the frame.
@@ -1039,6 +1062,7 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
                 entry["shot"], entry["reason"], entry["start"], entry["end"], entry["x"], crop_fraction,
                 read_words, known, entry["protected"])
     plan: List[dict] = []
+    last_wide = False
     for item in shots:
         start, end, x = item["start"], item["end"], item["x"]
         if item["content"]:
@@ -1055,8 +1079,14 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
             # The only doubt was text the crop would cut, and it was not content (posters behind a speaker,
             # a subtitle under them): a person talking to the camera, followed like any other.
             entry = {"start": start, "end": end, "kind": "face", "reason": "confident_subject"}
+        elif (wide_shots and not last_wide and end - start >= LAYOUT_HOLD_SECONDS
+                and _wide_view(item["shot"], item["reason"])):
+            middle = min(max(x, WIDE_VIEW_HALF_WIDTH), 1 - WIDE_VIEW_HALF_WIDTH)
+            entry = {"start": start, "end": end, "kind": "fit", "reason": WIDE_VIEW_REASON,
+                     "protected": [round(middle - WIDE_VIEW_HALF_WIDTH, 4), round(middle + WIDE_VIEW_HALF_WIDTH, 4)]}
         else:
             entry = {"start": start, "end": end, "kind": "cover", "reason": item["reason"], "x": x}
+        last_wide = entry["kind"] == "fit"
         entry["fill_x"] = x
         if plan and _same_layout(plan[-1], entry):
             _extend(plan[-1], entry)

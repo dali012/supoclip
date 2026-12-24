@@ -845,7 +845,7 @@ describe("remembering settings between videos", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Reset all settings" }));
     await waitFor(() => expect(settingsSaves.length).toBeGreaterThan(0), { timeout: 2000 });
     const last = settingsSaves[settingsSaves.length - 1];
-    expect(last.createSettings).toMatchObject({ captionTemplate: "default", includeBroll: false, advanced: {} });
+    expect(last.createSettings).toMatchObject({ captionTemplate: "punch", includeBroll: false, advanced: {} });
     expect(last.fontFamily).toBe("TikTokSans-Regular");
   });
 });
@@ -957,7 +957,7 @@ describe("dynamic edits", () => {
     const body = await submit("Generate clips");
     expect(Object.keys(body)).toEqual([...LEGACY_KEYS, "edit_style"]);
     expect(body.edit_style).toEqual({ intensity: "bold", music: false });
-    expect(body.caption_template).toBe("default");
+    expect(body.caption_template).toBe("punch");
   });
 
   it("sends today's request with edits off, even with the feature on", async () => {

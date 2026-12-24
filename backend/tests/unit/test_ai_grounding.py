@@ -91,7 +91,7 @@ async def test_empty_short_source_analysis_retries_with_the_full_spoken_range(mo
     assert selected.virality.total_score == 51
 
 
-@pytest.mark.parametrize("transcript,duration", [("", 22), ("[00:00 - 00:18] Clear usable speech.", 90)])
+@pytest.mark.parametrize("transcript,duration", [("", 22), ("[00:00 - 00:18] Clear usable speech.", 150)])
 async def test_silence_and_long_sources_do_not_trigger_the_short_source_retry(monkeypatch, transcript, duration):
     empty = ai.TranscriptAnalysis(most_relevant_segments=[], summary="", key_topics=[])
     run = AsyncMock(return_value=SimpleNamespace(output=empty))

@@ -138,7 +138,7 @@ Source file:
 - `POST /{task_id}/resume`
   - Resume a cancelled or errored task
 
-Task creation accepts an optional `clip_length`: `auto` (default, 15–60 seconds),
+Task creation accepts an optional `clip_length`: `auto` (default, up to 110 seconds, usually 55–90),
 `short` (15–30), `medium` (30–60), or `long` (60–120). Invalid values return 422
 before a task is created or minutes are charged. Example body:
 
@@ -313,7 +313,7 @@ rendered exactly as before workflows existed.
 
 | `workflow` | Makes | `clip_length` means |
 |---|---|---|
-| `highlights` | The best standalone clips | Each clip (15–60 s on auto) |
+| `highlights` | The best standalone clips | Each clip (15–110 s on auto) |
 | `series` | Part 1..N of one story, in order, cut on shared boundaries | Each part: auto 45–150 s, short 30–60, medium 45–90, long 90–175 |
 | `topic` | Every strong standalone moment about `workflow_options.topic` | Each clip, as for highlights |
 | `recap` | One clip covering the main points in order | Total: auto scales with the video (45–120 s), short ~45, medium ~75, long ~120 |

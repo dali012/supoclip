@@ -81,6 +81,8 @@ const FALLBACK_LOOK: CaptionLook = {
   glow: false,
   backgroundColor: null,
 };
+/** Templates with a title card, for the text field, which is laid out without the session's looks. */
+const TITLE_CARD_TEMPLATES: ReadonlySet<string> = new Set(["punch"]);
 const HOOK_SIDE_MARGIN = 0.07, HOOK_TOP_MARGIN = 0.12;
 
 /** libass sizes fonts by ascender + descender, not the em box CSS uses. */
@@ -146,6 +148,13 @@ export function textEditorLayout(ctx: CanvasRenderingContext2D, doc: EditDocumen
       caretColor: variant.style === "stack" ? variant.ink : variant.fill,
     };
   }
+  if (layer === "hook" && TITLE_CARD_TEMPLATES.has(doc.captions.template ?? "")) {
+    const card = titleCardLayout(ctx, draft?.hookText === undefined ? doc : { ...doc, hookTitle: draft.hookText }, width, height);
+    return {
+      fontSize: setAssFont(ctx, doc.captions.font, card.px), wrapWidth: width * TITLE_CARD.maxWidth, lineHeight: card.px * TITLE_CARD.lineHeight,
+      lines: card.lines, caretColor: "#101010",
+    };
+  }
   const group = captionGroup ?? captionAt(doc, time) ?? [];
   const transform: CaptionTransform = group.length ? captionTransform(doc, group) : textTransform(doc, "captions");
   const hook = hookTitleLayout(draft?.hookText === undefined ? doc : { ...doc, hookTitle: draft.hookText }, width, height);
@@ -194,6 +203,8 @@ export function formatHookEditorText(doc: EditDocument, width: number, height: n
     const lines = hookLayout(hookScene(doc, undefined, width, height, fx), words.join(" "))?.lines.map((line) => line.text) ?? [];
     return (lines.length && lines.join(" ") === words.join(" ") ? lines.join("\n") : words.join(" ")) + (/\s$/.test(text) ? " " : "");
   }
+  // The card is measured with the real font on every draw; the field wraps on its own.
+  if (TITLE_CARD_TEMPLATES.has(doc.captions.template ?? "")) return words.join(" ") + (/\s$/.test(text) ? " " : "");
   const layout = hookTitleLayout({ ...doc, hookTitle: words.join(" ") }, width, height);
   let cursor = 0;
   return layout.lines.map(line => { const count = line.trim().split(/\s+/).length; const value = words.slice(cursor, cursor + count).join(" "); cursor += count; return value; }).join("\n") + (/\s$/.test(text) ? " " : "");
@@ -745,9 +756,11 @@ function drawCaptions(
       }
     }
     for (const { word, text, x, isActive } of placed) {
-      ctx.fillStyle = isActive
+      ctx.fillStyle = isActive && look.emphasisWhenSpoken && word.highlight
+        ? look.emphasisColor
+        : isActive
         ? (look.wordBox && pillColor.toLowerCase() === style.accent.toLowerCase() ? style.color : style.accent)
-        : word.highlight
+        : word.highlight && !look.emphasisWhenSpoken
           ? look.emphasisColor
           : style.color;
       ctx.fillText(text, x, y);
@@ -771,6 +784,55 @@ function balanceTitle(words: string[], maxChars: number) {
     }
   }
   return best;
+}
+
+/** `title_card` templates: mirrors `media/caption_drawings.py` (fractions of the output width). */
+const TITLE_CARD = { font: 0.092, maxWidth: 0.86, padX: 0.03, padY: 0.02, radius: 0.022, maxLines: 3, lineHeight: 0.78, smallestTwoLines: 0.72 };
+
+function balancedLines(words: string[], count: number, measure: (text: string) => number): string[] {
+  if (count <= 1 || words.length < count) return [words.join(" ")];
+  let best: string[] = [], widest = Infinity;
+  for (let cut = 1; cut <= words.length - count + 1; cut++) {
+    const lines = [words.slice(0, cut).join(" "), ...balancedLines(words.slice(cut), count - 1, measure)];
+    const width = Math.max(...lines.map(measure));
+    if (width < widest) { widest = width; best = lines; }
+  }
+  return best;
+}
+
+/** The white title card in output pixels, centred on (x, y). */
+export function titleCardLayout(ctx: CanvasRenderingContext2D, doc: EditDocument, width: number, height: number) {
+  const title = doc.hookTitle?.trim() ?? "", words = (doc.captions.uppercase ? title.toUpperCase() : title).split(/\s+/);
+  const transform = textTransform(doc, "hook"), padX = Math.round(width * TITLE_CARD.padX), padY = Math.round(width * TITLE_CARD.padY);
+  const room = width * TITLE_CARD.maxWidth - 2 * padX, measure = (text: string) => ctx.measureText(text).width;
+  let px = Math.max(24, Math.round(width * TITLE_CARD.font));
+  setAssFont(ctx, doc.captions.font, px);
+  let lines: string[] = [], widest = 1;
+  for (let count = 1; count <= TITLE_CARD.maxLines; count++) {
+    lines = balancedLines(words, Math.min(count, words.length), measure);
+    widest = Math.max(1, ...lines.map(measure));
+    if (widest <= room || (count === 2 && widest * TITLE_CARD.smallestTwoLines <= room)) break;
+  }
+  if (widest > room) { px = Math.max(16, Math.floor((px * room) / widest)); widest = room; }
+  const unscaled = lines.length * px * TITLE_CARD.lineHeight + 2 * padY, scale = transform.scale;
+  return {
+    lines, px: px * scale, width: (widest + 2 * padX) * scale, height: unscaled * scale, radius: width * TITLE_CARD.radius * scale,
+    x: width * (0.5 + transform.x), y: Math.max(48, Math.floor(height * HOOK_TOP_MARGIN)) + unscaled / 2 + height * transform.y,
+  };
+}
+
+function drawTitleCard(ctx: CanvasRenderingContext2D, doc: EditDocument, width: number, height: number) {
+  const card = titleCardLayout(ctx, doc, width, height);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.beginPath();
+  ctx.roundRect(card.x - card.width / 2, card.y - card.height / 2, card.width, card.height, card.radius);
+  ctx.fill();
+  setAssFont(ctx, doc.captions.font, card.px);
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#101010";
+  card.lines.forEach((line, index) =>
+    ctx.fillText(directedText(line), card.x, card.y + (index - (card.lines.length - 1) / 2) * card.px * TITLE_CARD.lineHeight));
 }
 
 export function hookTitleLayout(doc: EditDocument, width: number, height: number) {
@@ -814,6 +876,11 @@ function drawHookTitle(
   ctx.save();
   const fadeIn = Math.min(.16, (end - start) / 3), fadeOut = Math.min(.24, (end - start) / 3);
   ctx.globalAlpha = Math.max(0, Math.min(1, t / fadeIn, (end - time) / fadeOut));
+  if (look.titleCard) {
+    drawTitleCard(ctx, doc, width, height);
+    ctx.restore();
+    return;
+  }
   const lineHeight = px * 1.2,
     scale = look.wordPop ? keyframes(t, [[0, 0.9], [fadeIn, 1]]) : 1;
   ctx.translate(centreX, top + (lineHeight * lines.length) / 2);
@@ -870,7 +937,12 @@ export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument
       const box = hookBounds(hookScene(doc, looks, width, height, fx), draft?.hookText) ?? hookBounds(hookScene(doc, looks, width, height, fx));
       return box ? { x: box.x, y: box.y, width: box.w, height: box.h } : null;
     }
-    const { lines, px, top, x } = hookTitleLayout(draft?.hookText === undefined ? doc : { ...doc, hookTitle: draft.hookText }, width, height);
+    const titled = draft?.hookText === undefined ? doc : { ...doc, hookTitle: draft.hookText };
+    if (look.titleCard) {
+      const card = titleCardLayout(ctx, titled, width, height);
+      return { x: card.x - card.width / 2, y: card.y - card.height / 2, width: card.width, height: card.height };
+    }
+    const { lines, px, top, x } = hookTitleLayout(titled, width, height);
     setAssFont(ctx, doc.captions.font, px);
     const pad = Math.max(5, Math.round(px * (look.strokeWidth || 2) / 26)) + 3;
     const w = Math.max(...lines.map(line => ctx.measureText(line).width)) + pad * 2;

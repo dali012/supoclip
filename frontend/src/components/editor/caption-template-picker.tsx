@@ -12,7 +12,7 @@ import { isFxTemplate, type FxCaptionTemplate } from "@/lib/fx/core/types";
 import { cn } from "@/lib/utils";
 
 /** The classic templates, in the order the create screen lists them (== caption_templates.CAPTION_TEMPLATES). */
-export const CLASSIC_TEMPLATES = ["default", "hormozi", "mrbeast", "minimal", "tiktok", "neon", "podcast"] as const;
+export const CLASSIC_TEMPLATES = ["default", "hormozi", "mrbeast", "minimal", "tiktok", "neon", "podcast", "punch"] as const;
 
 /** The classic template ids to offer: the session's looks when it sent them, else the built-in list. */
 export function classicTemplates(looks: Record<string, CaptionLook> | undefined): string[] {

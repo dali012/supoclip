@@ -6,6 +6,10 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-24
 
+- **New:** Punch, a caption style with heavy two-row captions, a larger green active word, yellow key words, emoji under the line and the title on a white card. It is the style new projects start with; your remembered style stays. ([#2](https://github.com/dali012/supoclip/pull/2))
+- **Improved:** On Auto length, clips keep the whole story: usually 55 to 90 seconds, up to 110, instead of stopping at 60. ([#2](https://github.com/dali012/supoclip/pull/2))
+- **Improved:** Self-hosted installs can show wide gameplay and scenery shots less tightly cropped with `WIDE_SHOT_FRAMING=mix`. ([#2](https://github.com/dali012/supoclip/pull/2))
+- **Fixed:** Titles start with a capital and spell names and acronyms the way the video does (GTA, not gta). Clips no longer lose their first word when the transcript already had the right start. ([#2](https://github.com/dali012/supoclip/pull/2))
 - **Under the hood:** Self-hosted installs can run downloads, transcription and rendering on Modal, with Whisper on a GPU taking over when AssemblyAI fails. The workers' health check no longer keeps a processor busy on small servers. YouTube downloads from a server's own address can use PO tokens and stored sign-in cookies. Finished clips are saved side by side, a refused YouTube download is tried again from another region, and servers can use images built by GitHub instead of building them. ([#1](https://github.com/dali012/supoclip/pull/1))
 
 ## 2026-12-23

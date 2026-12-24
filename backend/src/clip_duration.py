@@ -13,7 +13,8 @@ class ClipDuration:
 
 
 CLIP_DURATIONS = {
-    "auto": ClipDuration(15, 60, 25, 50),
+    # Auto follows the story: setup, the examples and the payoff usually take one to one and a half minutes.
+    "auto": ClipDuration(15, 110, 55, 90),
     # Ideal maxima leave room for the sentence rewind/extension before the cap.
     "short": ClipDuration(15, 30, 18, 25),
     "medium": ClipDuration(30, 60, 35, 55),

@@ -12,6 +12,13 @@ templates keep working):
   - uppercase:          force caption text to uppercase (bool)
   - max_words_per_line: words shown per caption line (int)
   - glow:               soft neon glow on the text outline (bool)
+
+Fields of a single template (not in the defaults, so the other templates never carry them):
+  - two_rows:             a line wider than about two thirds of the frame is shown on two balanced rows (bool)
+  - active_scale:         size of the word being spoken, 1 = like the others (float)
+  - emphasis_when_spoken: key words keep the text colour until they are spoken (bool)
+  - emoji_below:          a drawn emoji beneath the line, from the key word on (bool)
+  - title_card:           the hook title is dark text on a white rounded card (bool)
 """
 
 from typing import Any, Dict
@@ -135,6 +142,24 @@ CAPTION_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "emoji": False,
         "shadow": False,
         "max_words_per_line": 5,
+    },
+    "punch": {
+        **TEMPLATE_DEFAULTS,
+        "name": "Punch",
+        "description": "Heavy two-row captions, a bigger green active word, yellow key words and a white title card",
+        "font_family": "Montserrat-Black",
+        "font_size": 50,
+        "highlight_color": "#04F827",  # Green, the word being spoken
+        "emphasis_color": "#FFF000",  # Yellow, a key word being spoken
+        "stroke_width": 4,
+        "uppercase": True,
+        "emoji": False,  # drawn beneath the line instead of set in it
+        "position_y": 0.86,
+        "two_rows": True,
+        "active_scale": 1.12,
+        "emphasis_when_spoken": True,
+        "emoji_below": True,
+        "title_card": True,
     },
 }
 

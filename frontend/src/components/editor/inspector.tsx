@@ -682,6 +682,7 @@ export const Inspector = memo(function Inspector({
                       Poppins Extra Bold
                     </SelectItem>
                     <SelectItem value="THEBOLDFONT">The Bold Font</SelectItem>
+                    <SelectItem value="Montserrat-Black">Montserrat Black</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>

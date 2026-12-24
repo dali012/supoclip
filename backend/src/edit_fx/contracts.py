@@ -49,7 +49,8 @@ FX_CAPTION_TEMPLATES: tuple[str, ...] = (
     "marker_circle", "emoji_drop", "slam", "behind_head", "stat_counter",
     "kinetic_stack", "decode_glitch", "highlighter_swipe", "face_doodles",
 )
-LEGACY_CAPTION_TEMPLATES: tuple[str, ...] = ("default", "hormozi", "mrbeast", "minimal", "tiktok", "neon", "podcast")
+LEGACY_CAPTION_TEMPLATES: tuple[str, ...] = ("default", "hormozi", "mrbeast", "minimal", "tiktok", "neon", "podcast",
+                                             "punch")
 # The animated styles offered in catalogues and pickers. The others stay valid ids (stored tasks, drafts and API
 # callers keep rendering them with their own drawers) but are never listed.
 LISTED_FX_CAPTION_TEMPLATES: tuple[str, ...] = ("highlighter_swipe", "emoji_drop", "behind_head")

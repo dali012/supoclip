@@ -194,7 +194,7 @@ FILL = "We kept talking about the coffee and the long nights at the office back 
 
 def test_an_over_long_moment_splits_at_a_clean_sentence_instead_of_losing_its_payoff():
     index = _words([FILL + " one."] * 6 + ["It is a tsunami wave of caffeine."] + [FILL + " two."] * 5 + ["And that's a caffeine crash."])
-    budget = clip_budget("auto")
+    budget = Budget(min=15.0, ideal_min=25.0, ideal_max=50.0, max=60.0, render_cap=65.0)
     whole = index.speech_seconds(1, len(index))
     assert whole > budget.max
     moment = _moment(1, len(index), evidence=2)
@@ -570,7 +570,7 @@ def test_a_strong_score_goes_on_to_the_last_editor_when_nothing_near_fixes_the_o
 
 
 def test_a_split_cuts_at_the_clearest_beat_and_a_half_never_needs_the_other():
-    budget = clip_budget("auto")
+    budget = Budget(min=15.0, ideal_min=25.0, ideal_max=50.0, max=60.0, render_cap=65.0)
     # A long pause marks the beat: it wins over the most balanced cut.
     words, cursor = [], 0
     sentences = [FILL + " a."] * 7 + [FILL + " b."] * 5

@@ -1,7 +1,9 @@
 from types import SimpleNamespace
 
+import pytest
 from pydantic_ai.models.ollama import OllamaModel
 
+from src.clip_duration import CLIP_DURATIONS, ClipDuration
 from src.ai import (
     IDEAL_CLIP_MAX_SECONDS,
     IDEAL_CLIP_MIN_SECONDS,
@@ -110,7 +112,13 @@ def test_parse_transcript_timestamp_supports_minute_and_hour_formats():
     assert MIN_ACCEPTED_CLIP_SECONDS == 15
 
 
-def test_transcript_span_helpers_repair_near_miss_durations():
+@pytest.fixture
+def up_to_a_minute(monkeypatch):
+    """Bounds the repair cases below are written for: 15-60 s, ideally 25-50."""
+    monkeypatch.setitem(CLIP_DURATIONS, "auto", ClipDuration(15, 60, 25, 50))
+
+
+def test_transcript_span_helpers_repair_near_miss_durations(up_to_a_minute):
     spans = _parse_transcript_spans(
         "\n".join(
             [
@@ -127,7 +135,7 @@ def test_transcript_span_helpers_repair_near_miss_durations():
     assert _choose_repaired_bounds(spans, 0, 80) == (0, 36)
 
 
-def test_an_over_long_pick_is_shortened_to_a_line_that_ends_a_sentence():
+def test_an_over_long_pick_is_shortened_to_a_line_that_ends_a_sentence(up_to_a_minute):
     spans = _parse_transcript_spans(
         "\n".join(
             [
@@ -145,7 +153,7 @@ def test_an_over_long_pick_is_shortened_to_a_line_that_ends_a_sentence():
     assert _choose_repaired_bounds(spans, 0, 80) == (0, 38)
 
 
-def test_an_over_long_pick_keeps_its_length_when_only_an_early_line_ends_a_sentence():
+def test_an_over_long_pick_keeps_its_length_when_only_an_early_line_ends_a_sentence(up_to_a_minute):
     spans = _parse_transcript_spans(
         "\n".join(
             [
@@ -221,9 +229,9 @@ def _sha(text: str) -> str:
 
 
 def test_prompts_without_instructions_are_byte_identical_to_before_workflows():
-    # Hashes of the prompts as built before instructions existed (invariant I1).
+    # Hashes of the prompts as built without instructions (invariant I1); the first follows the Auto length.
     assert _sha(build_transcript_analysis_prompt(transcript=GOLDEN_TRANSCRIPT)) == (
-        "5bb0569392010fae1b4649912ce1f22e15bb5a39f3d26d7abe52b871f51d43cb"
+        "584b25769bfe00c4e7a2fd88019e9adabd56340bfdf9f9df6c31772238477765"
     )
     assert _sha(
         build_transcript_analysis_prompt(

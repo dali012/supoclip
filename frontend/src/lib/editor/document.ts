@@ -37,7 +37,8 @@ export interface CaptionStyle {
     | "TikTokSans-Regular"
     | "TikTokSans-Bold"
     | "Poppins-ExtraBold"
-    | "THEBOLDFONT";
+    | "THEBOLDFONT"
+    | "Montserrat-Black";
   size: number;
   color: string;
   accent: string;
@@ -56,6 +57,10 @@ export interface CaptionLook {
   wordPop: boolean;
   wordBox: boolean;
   wordBoxColor: string | null;
+  /** The hook title is dark text on a white rounded card. */
+  titleCard?: boolean;
+  /** Key words take the emphasis colour only while they are spoken. */
+  emphasisWhenSpoken?: boolean;
   highlightColor: string | null;
   emphasisColor: string | null;
   strokeColor: string | null;
