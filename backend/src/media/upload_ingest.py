@@ -211,6 +211,8 @@ async def upload_copy_pending(video_path: str) -> bool:
     the file should be on this very disk and is not), so the caller reports
     the missing file instead of waiting for it.
     """
+    from ..render_offload import offloading_enabled
+
     storage = MediaStorage()
     if not storage.enabled:
         return False
@@ -218,12 +220,17 @@ async def upload_copy_pending(video_path: str) -> bool:
         path = local_upload_path(video_path)
     except ValueError:
         return False
-    if path.is_file():
+    # With RENDER_BACKEND=modal the job runs in a Modal container, which reads
+    # only the bucket, even though the file is on this disk.
+    remote_reader = offloading_enabled()
+    if path.is_file() and not remote_reader:
         return False
     async with AsyncSessionLocal() as db:
         row = await get_stored_upload(db, video_path)
     if row is None or row.storage_reference:
         return False
+    if remote_reader:
+        return True
     return row.staging_volume != volume_id(storage.config.temp_dir)
 
 

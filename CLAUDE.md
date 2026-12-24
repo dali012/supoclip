@@ -170,6 +170,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/workers/progress.py` | Real-time progress via Redis |
 | `src/workers/video_admission.py` | Per-account render slots; holds a job until its upload is in the bucket |
 | `src/workers/host_jobs.py` | Which video jobs run on which machine (Redis); read by the render autoscaler (`deploy/autoscaler/`, `docs/autoscaling.md`) |
+| `src/render_offload.py`, `src/remote_jobs.py` | `RENDER_BACKEND=modal`: media jobs and the API's clip edits run on Modal (`deploy/modal/`, `docs/modal-render.md`); call ids kept in Redis so a retry reattaches |
 | `src/workers/media_cleanup.py` | Deletion outbox, orphan sweeps, per-machine scratch cleanup |
 | `src/editor_state.py` | Clip studio sessions, drafts and export/combine jobs in PostgreSQL |
 | `src/local_volume.py` | Id of the disk behind `TEMP_DIR`; tags rows that name a local path |
@@ -398,6 +399,10 @@ CLIP_EDGE_LLM=                       # Model for that call (default: Claude Sonn
 CLIP_EDGE_LISTEN=auto                # Bundled Whisper checks word times at each cut: auto (model on disk) | on | off
 CLIP_EDGE_LISTEN_MODEL=small         # Whisper model for that check; the image bakes this one in (build arg EDGE_LISTEN_MODEL)
 UPLOAD_COPY_WAIT_SECONDS=1800        # Worker on another machine: wait for an upload to reach the bucket
+RENDER_BACKEND=local                 # local | modal: heavy jobs run in Modal containers (docs/modal-render.md)
+MODAL_DISPATCH_URL=                  # Modal app dispatcher URL (+ MODAL_DISPATCH_TOKEN); MODAL_OFFLOAD_CLIP_EDITS=true
+MODAL_GATEWAY_PSK=                   # stunnel PSK that lets Modal reach Redis/PostgreSQL (modal-gateway service)
+VIDEO_WORKER_MAX_JOBS=4              # Video worker concurrency (16+ when it only dispatches to Modal)
 AI_EDIT_DAILY_LIMIT=150              # Studio AI edits per user per day (needs ANTHROPIC_API_KEY)
 AGENT_MODEL=claude-sonnet-5-5        # Agent home screen model (needs ANTHROPIC_API_KEY)
 AGENT_DAILY_TURN_LIMIT=150           # Agent messages per user per 24 hours
