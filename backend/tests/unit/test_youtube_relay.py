@@ -52,14 +52,21 @@ def setup(monkeypatch, tmp_path):
         client, calls = Client(), []
         storage = SimpleNamespace(enabled=True, bucket="b", client=client, key=lambda *p: "/".join(("media", *p)))
 
-        def spawn(*_args):
-            calls.append(Call(answers[len(calls)]))
-            return calls[-1]
+        regions = []
+
+        def spawner(_app, function):
+            def spawn(*_args):
+                regions.append(function)
+                calls.append(Call(answers[len(calls)]))
+                return calls[-1]
+
+            return spawn
 
         monkeypatch.setenv(relay.APP_ENV, "app")
         monkeypatch.setattr(relay, "MediaStorage", lambda: storage)
-        monkeypatch.setattr(relay, "_spawn", lambda _app: spawn)
-        return SimpleNamespace(client=client, calls=calls, storage=storage,
+        monkeypatch.setenv(relay.FUNCTIONS_ENV, "south east")
+        monkeypatch.setattr(relay, "_spawn", spawner)
+        return SimpleNamespace(client=client, calls=calls, regions=regions, storage=storage,
                                run=lambda: relay.download("https://youtu.be/x", "x", 720, tmp_path))
 
     return install
@@ -77,10 +84,11 @@ def test_one_refusal_leaves_the_other_container_to_finish(setup, tmp_path):
     assert case.run() == tmp_path / "x.webm"
 
 
-def test_a_refused_round_is_tried_again_in_new_containers(setup):
+def test_a_refused_region_is_followed_by_the_next(setup):
     case = setup({"error": BOT}, RuntimeError("container died"), {"error": BOT}, {"suffix": ".mp4"})
     assert case.run() is not None
-    assert len(case.calls) == 4 and len(set(case.client.deleted)) == 4
+    assert case.regions == ["south", "south", "east", "east"]
+    assert len(set(case.client.deleted)) == 4
 
 
 def test_nobody_got_through(setup):

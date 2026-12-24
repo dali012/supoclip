@@ -184,15 +184,16 @@ fails, and the queue retries it.
 - **YouTube downloads** now come from Modal's addresses, which YouTube treats
   like any datacenter, and it judges them by cloud. In a test on 2026-12-24 every
   Google Cloud container could download without an account, and no AWS or Azure
-  one could, whatever the client or PO token. Modal picks the cloud, but the region
-  decides which one is likely: `us-central` was Google Cloud 11 times in 19, `eu`
-  2 in 13. So the renderers stay near the VPS, and a refused download moves: two
-  small `youtube_fetch` containers in `SUPOCLIP_MODAL_YOUTUBE_REGION` (default
-  `us-central`) try it at once, then two more. The first file comes back through
-  the bucket (`backend/src/youtube_relay.py`). They hold no credentials. If all
-  four are refused, the stored [cookie profiles](./youtube-download.md#cookie-profiles)
-  are next. Modal can change where containers land; `MODAL_CLOUD_PROVIDER` tells which
-  cloud one got. Every render container also runs its own PO token
+  one could, whatever the client or PO token. Modal picks the cloud, and what a region
+  gets changes within hours: `us-central` was Google Cloud 11 times in 19, and later
+  the same day Azure 5 times in 5, while `us-south` was Google Cloud 5 times in 5.
+  So the renderers stay near the VPS, and a refused download moves: two
+  small `youtube_fetch` containers try it in each of
+  `SUPOCLIP_MODAL_YOUTUBE_REGIONS` in turn (default `us-south us-east us-central`). The
+  first file comes back through the bucket (`backend/src/youtube_relay.py`). They hold no
+  credentials. If all are refused, the stored
+  [cookie profiles](./youtube-download.md#cookie-profiles) are next. `MODAL_CLOUD_PROVIDER`
+  tells which cloud a container got. Every render container also runs its own PO token
   server on its loopback (the image sets `YOUTUBE_POT_PROVIDER_URL`).
   Copy `YOUTUBE_DATA_API_KEY` to the Modal secret too: a `GOOGLE_API_KEY` made for
   Gemini is usually refused there, and titles then depend on the bot check.

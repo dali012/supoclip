@@ -3,8 +3,9 @@
 YouTube refuses some clouds' addresses outright and lets others through
 (docs/modal-render.md has the counts). The renderers belong next to the
 database, which is not where the welcome addresses are, so only the download
-moves: ``YoutubeFetch`` in deploy/modal/supoclip_modal.py runs in another
-region, one download per container. It holds no credential. The caller hands it
+moves: ``youtube_fetch`` in deploy/modal/supoclip_modal.py runs in another
+region, one download per container. Which cloud a region gets changes from day to
+day, so there are several, tried in order. It holds no credential. The caller hands it
 a presigned URL for one object, then takes the file from the bucket.
 """
 
@@ -21,11 +22,12 @@ from .media_storage import VIDEO_SUFFIXES, MediaStorage
 
 logger = logging.getLogger(__name__)
 
-APP_ENV = "SUPOCLIP_YOUTUBE_FETCH_APP"  # Set in the Modal render image.
+# Set in the Modal render image: the app, and its fetch function in each region.
+APP_ENV = "SUPOCLIP_YOUTUBE_FETCH_APP"
+FUNCTIONS_ENV = "SUPOCLIP_YOUTUBE_FETCH_FUNCTIONS"
 
-# Each container may land on a refused address, so two go at once and the first file wins.
-ROUNDS = 2
-PER_ROUND = 2
+# A container may land on a refused address, so two go at once in each region and the first file wins.
+PER_REGION = 2
 URL_SECONDS = 3600
 
 
@@ -68,10 +70,10 @@ def fetch(url: str, video_id: str, max_height: Optional[int], upload_url: str) -
         return {"suffix": file.suffix.lower()}
 
 
-def _spawn(app: str) -> Callable[..., Any]:
+def _spawn(app: str, function: str) -> Callable[..., Any]:
     import modal  # Only there inside a Modal container, the one place the app is set.
 
-    return modal.Function.from_name(app, "youtube_fetch").spawn
+    return modal.Function.from_name(app, function).spawn
 
 
 def download(url: str, video_id: str, max_height: Optional[int], directory: Path) -> Optional[Path]:
@@ -87,13 +89,8 @@ def download(url: str, video_id: str, max_height: Optional[int], directory: Path
     storage = MediaStorage()
     if not storage.enabled:
         return None
-    try:
-        spawn = _spawn(app)
-    except Exception as error:  # noqa: BLE001 - the accounts are next
-        logger.warning("The YouTube relay is unavailable: %s", type(error).__name__)
-        return None
-    for _ in range(ROUNDS):
-        result = _round(storage, spawn, url, video_id, max_height, directory)
+    for function in os.getenv(FUNCTIONS_ENV, "").split():
+        result = _region(storage, _spawn(app, function), url, video_id, max_height, directory)
         if isinstance(result, Path):
             return result
         for message in result:
@@ -104,13 +101,13 @@ def download(url: str, video_id: str, max_height: Optional[int], directory: Path
     return None
 
 
-def _round(storage: MediaStorage, spawn, url, video_id, max_height, directory: Path) -> Path | list[str]:
-    """One set of containers: the first file, or what each of them was told."""
+def _region(storage: MediaStorage, spawn, url, video_id, max_height, directory: Path) -> Path | list[str]:
+    """One region's containers: the first file, or what each of them was told."""
     # Below sources/, where the orphan sweep removes what a killed job leaves behind.
-    keys = [storage.key("sources", "youtube-relay", uuid.uuid4().hex, "video.mp4") for _ in range(PER_ROUND)]
+    keys = [storage.key("sources", "youtube-relay", uuid.uuid4().hex, "video.mp4") for _ in range(PER_REGION)]
     calls: dict[str, Any] = {}
     errors: list[str] = []
-    pool = ThreadPoolExecutor(PER_ROUND)
+    pool = ThreadPoolExecutor(PER_REGION)
     try:
         for key in keys:
             upload_url = storage.client.generate_presigned_url(

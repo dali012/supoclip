@@ -63,7 +63,7 @@ jobs:
           API_LENGTH: ${{ vars.API_HOST_LENGTH }}
           SELF_HOST: ${{ vars.SELF_HOST || 'true' }}
         run: |
-          echo "image=ghcr.io/${REPOSITORY,,}-$SERVICE" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${REPOSITORY,,}/$SERVICE" >> "$GITHUB_OUTPUT"
           [ "$SERVICE" = frontend ] || exit 0
           host() {
             local fill=$(( $2 - 17 ))

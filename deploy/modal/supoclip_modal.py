@@ -41,8 +41,8 @@ Deploy-time settings (environment of the machine running ``modal deploy``):
     SUPOCLIP_MODAL_HEAVY_IDLE_SECONDS  the same for a heavy container (default 30)
     SUPOCLIP_MODAL_REGION           optional region, e.g. eu or us-east (close to the VPS)
     SUPOCLIP_MODAL_RENDER_REGION    region of the renderers only (default: the one above)
-    SUPOCLIP_MODAL_YOUTUBE_REGION   region of youtube_fetch (default us-central, whose addresses YouTube refuses
-                                    least: docs/modal-render.md)
+    SUPOCLIP_MODAL_YOUTUBE_REGIONS  regions of youtube_fetch, tried in this order (default "us-south us-east us-central";
+                                    YouTube refuses some clouds, and regions differ in which they use: docs/modal-render.md)
     SUPOCLIP_MODAL_WHISPER_MODELS   Whisper models baked into the image (default "small turbo":
                                     small checks word times at each cut, turbo is the transcription fallback)
 """
@@ -92,7 +92,7 @@ LIGHT_IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_IDLE_SECONDS", "120"))
 HEAVY_IDLE_SECONDS = int(_env("SUPOCLIP_MODAL_HEAVY_IDLE_SECONDS", "30"))
 REGION = (os.environ.get("SUPOCLIP_MODAL_REGION") or "").strip()
 RENDER_REGION = (os.environ.get("SUPOCLIP_MODAL_RENDER_REGION") or "").strip() or REGION
-YOUTUBE_REGION = _env("SUPOCLIP_MODAL_YOUTUBE_REGION", "us-central")
+YOUTUBE_REGIONS = _env("SUPOCLIP_MODAL_YOUTUBE_REGIONS", "us-south us-east us-central").replace(",", " ").split()
 WHISPER_MODELS = [m for m in _env("SUPOCLIP_MODAL_WHISPER_MODELS", "small turbo").replace(",", " ").split() if m]
 
 # Longer than the video worker's 3 h job timeout: the worker gives up first.
@@ -170,6 +170,7 @@ render_image = (
         "WHISPER_MODEL_SIZE": "turbo",
         "SUPOCLIP_WHISPER_APP": APP_NAME,
         "SUPOCLIP_YOUTUBE_FETCH_APP": APP_NAME,
+        "SUPOCLIP_YOUTUBE_FETCH_FUNCTIONS": " ".join(f"youtube_fetch_{region}" for region in YOUTUBE_REGIONS),
     })
     .workdir("/app")
     .add_local_dir(REPO / "frontend/src/lib/fx/core", "/frontend/src/lib/fx/core", copy=True)
@@ -410,17 +411,9 @@ class Whisper:
 
 # --- YouTube ----------------------------------------------------------------------
 
-@app.function(
-    image=render_image,
-    cpu=1,
-    memory=1024,
-    timeout=1800,
-    single_use_containers=True,  # Another try should get another address.
-    max_containers=8,
-    region=YOUTUBE_REGION,
-)
 def youtube_fetch(url: str, video_id: str, max_height: int | None, upload_url: str) -> dict:
     """``fetch`` in backend/src/youtube_relay.py. No secrets: it writes to the one URL it is given."""
+    os.environ["MEDIA_STORAGE"] = "local"  # The image says s3, which the settings refuse without a bucket.
     start_pot_provider()
     try:
         _wait_for_port(BGUTIL_PORT, 20)
@@ -429,6 +422,19 @@ def youtube_fetch(url: str, video_id: str, max_height: int | None, upload_url: s
     from src.youtube_relay import fetch
 
     return fetch(url, video_id, max_height, upload_url)
+
+
+for _youtube_region in YOUTUBE_REGIONS:
+    app.function(
+        name=f"youtube_fetch_{_youtube_region}",
+        image=render_image,
+        cpu=1,
+        memory=1024,
+        timeout=1800,
+        single_use_containers=True,  # Another try should get another address.
+        max_containers=8,
+        region=_youtube_region,
+    )(youtube_fetch)
 
 
 # --- Dispatcher -------------------------------------------------------------------

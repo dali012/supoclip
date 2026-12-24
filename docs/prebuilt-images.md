@@ -20,16 +20,16 @@ no torch, Whisper or speech model (`BACKEND_WHISPER=false`).
    | `SELF_HOST` | only if it is `false` on the server |
 
 3. Run the **Images** workflow once by hand, or push to `main`. It publishes
-   `ghcr.io/<owner>/<repo>-frontend`, `-backend`, `-mcp`, `-postgres` and `-modal-gateway`, tagged `main` and
+   `ghcr.io/<owner>/<repo>/frontend`, `/backend`, `/mcp`, `/postgres` and `/modal-gateway`, tagged `main` and
    with the commit.
 4. On the server, set the images and pull them:
 
    ```sh
-   FRONTEND_IMAGE=ghcr.io/<owner>/<repo>-frontend:main
-   BACKEND_IMAGE=ghcr.io/<owner>/<repo>-backend:main
-   MCP_IMAGE=ghcr.io/<owner>/<repo>-mcp:main
-   POSTGRES_IMAGE=ghcr.io/<owner>/<repo>-postgres:main
-   MODAL_GATEWAY_IMAGE=ghcr.io/<owner>/<repo>-modal-gateway:main
+   FRONTEND_IMAGE=ghcr.io/<owner>/<repo>/frontend:main
+   BACKEND_IMAGE=ghcr.io/<owner>/<repo>/backend:main
+   MCP_IMAGE=ghcr.io/<owner>/<repo>/mcp:main
+   POSTGRES_IMAGE=ghcr.io/<owner>/<repo>/postgres:main
+   MODAL_GATEWAY_IMAGE=ghcr.io/<owner>/<repo>/modal-gateway:main
    ```
 
    ```sh
